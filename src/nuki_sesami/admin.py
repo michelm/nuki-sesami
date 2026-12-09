@@ -7,6 +7,7 @@ import shutil
 import stat
 import subprocess
 import sys
+import tempfile
 from logging import Logger
 
 from nuki_sesami.error import SesamiArgError
@@ -102,7 +103,7 @@ def create_config_file(logger: Logger, cpath: str, args: argparse.Namespace) -> 
     logger.info("created '%s'", fname)
 
 
-def create_auth_file(logger: Logger, cpath: str, username: str, password: str) -> None:
+def create_auth_file(logger: Logger, cpath: str, username: str | None, password: str | None) -> None:
     """Creates an auth file for nuki-sesami.
 
     The auth file contains the MQTT username and password.
@@ -121,20 +122,23 @@ def create_auth_file(logger: Logger, cpath: str, username: str, password: str) -
         a = ["-P", "--password"]
         raise SesamiArgError(a)
 
+    os.makedirs(cpath, exist_ok=True)
     fname = os.path.join(cpath, "auth.json")
-
-    d = os.path.dirname(fname)
-    if not os.path.exists(d):
-        os.makedirs(d)
-
     auth = {"username": username, "password": password}
 
-    if os.path.exists(fname):
-        os.unlink(fname)
+    tmp_fname: str | None = None
+    try:
+        with tempfile.NamedTemporaryFile(mode="w", dir=cpath, prefix=".auth.", suffix=".tmp", delete=False) as f:
+            tmp_fname = f.name
+            json.dump(auth, f, indent=2)
+            f.flush()
+            os.fchmod(f.fileno(), stat.S_IRUSR)
+        os.replace(tmp_fname, fname)
+    except Exception:
+        if tmp_fname and os.path.exists(tmp_fname):
+            os.unlink(tmp_fname)
+        raise
 
-    with open(fname, "w+") as f:
-        json.dump(auth, f, indent=2)
-    os.chmod(fname, stat.S_IRUSR)
     logger.info("created '%s'", fname)
 
 
