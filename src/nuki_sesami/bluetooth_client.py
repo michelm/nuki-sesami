@@ -95,10 +95,10 @@ def main():
         formatter_class=argparse.ArgumentDefaultsHelpFormatter,
     )
     parser.add_argument(
-        "-a", "--addr", help="blueooth mac address of the nuki-sesami device (raspberry-pi)", type=str, default=None
+        "-a", "--addr", help="bluetooth mac address of the nuki-sesami device (raspberry-pi)", type=str, default=None
     )
     parser.add_argument(
-        "-c", "--channel", help="blueooth channel of the nuki-sesami device (raspberry-pi)", type=int, default=None
+        "-c", "--channel", help="bluetooth channel of the nuki-sesami device (raspberry-pi)", type=int, default=None
     )
     parser.add_argument(
         "-r",
@@ -110,7 +110,7 @@ def main():
     )
     parser.add_argument("-t", "--test-requests", help="test door requests (open, openhold, close)", action="store_true")
     parser.add_argument(
-        "-m", "--maxrecv", help="maximum number status messages to receive (-1 == infinite)", type=int, default=0
+        "-m", "--maxrecv", help="maximum number of status messages to receive (-1 == infinite)", type=int, default=0
     )
     parser.add_argument("-V", "--verbose", help="be verbose", action="store_true")
     parser.add_argument("-v", "--version", help="print version and exit", action="store_true")

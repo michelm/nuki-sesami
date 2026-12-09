@@ -43,7 +43,7 @@ class SesamiConfig(BaseModel):
     # The estimated time, in seconds, for the door to open and close
     door_open_time: int = Field(default=40, alias="door-open-time")
 
-    # The estimated time, in seconds, for the door close when ending openhold mode
+    # The estimated time, in seconds, for the door to close when ending openhold mode
     door_close_time: int = Field(default=10, alias="door-close-time")
 
     # The estimated time, in seconds, for the lock to move from locked or latched to unlatched

@@ -82,7 +82,7 @@ class SesamiBluetoothProtocol(asyncio.Protocol):
 
 class SesamiBluetoothAgent:
     """Acts as broker between smartphones via bluetooth and the nuki-sesami
-    eletrical door opener via mqtt.
+    electrical door opener via mqtt.
 
     Manages shared state across all connected bluetooth clients.
     """
@@ -270,8 +270,8 @@ async def activate(logger: Logger, config: SesamiConfig, version: str) -> None:
 def main():
     parser = argparse.ArgumentParser(
         prog="nuki-sesami-bluez",
-        description="Receive door commands from smartphones via bluetooth and forwards these to sesami-nuki",
-        epilog="Belrog: you shall not pass!",
+        description="Receives door commands from smartphones via bluetooth and forwards these to nuki-sesami",
+        epilog="Balrog: you shall not pass!",
         formatter_class=argparse.ArgumentDefaultsHelpFormatter,
     )
     parser.add_argument("-p", "--prefix", help="runtime system root; e.g. '~/.local' or '/'", type=str, default=None)

@@ -16,7 +16,7 @@ from nuki_sesami.util import get_config_path, get_prefix, getlogger, run
 SYSTEMD_TEMPLATE = """[Unit]
 Description=%s
 After=network.target
-Wants=Network.target
+Wants=network.target
 
 [Service]
 Type=simple
@@ -53,7 +53,7 @@ def create_config_file(logger: Logger, cpath: str, args: argparse.Namespace) -> 
     """Creates a config file for nuki-sesami services.
 
     Writes the nuki lock device id, mqtt broker host and port, and bluetooth settings
-    to configuration file (<prefix>/nuki-sesami/config.json).
+    to configuration file (<cpath>/config.json).
 
     Arguments:
     * logger: Logger, the logger
@@ -142,7 +142,7 @@ def create_clients_file(logger: Logger, cpath: str) -> None:
     """Creates a (bluetooth) clients file for nuki-sesami services.
 
     The file contains a list of bluetooth clients. Each entry consists of
-    a the client's mac address and a public key used by that client when
+    the client's mac address and a public key used by that client when
     signing messages.
 
     Arguments:
@@ -283,11 +283,11 @@ def main():
     parser.add_argument("-b", "--blue-channel", help="bluetooth agent listen channel", default=4, type=int)
     parser.add_argument("-n", "--blue-backlog", help="bluetooth maximum number of clients", default=10, type=int)
     parser.add_argument(
-        "-1", "--gpio-pushbutton", help="pushbutton door/hold open request (gpio)pin", default=2, type=int
+        "-1", "--gpio-pushbutton", help="pushbutton door/hold open request (gpio) pin", default=2, type=int
     )
-    parser.add_argument("-2", "--gpio-opendoor", help="door open relay (gpio)pin", default=26, type=int)
-    parser.add_argument("-3", "--gpio-openhold", help="door open and hold mode relay (gpio)pin", default=20, type=int)
-    parser.add_argument("-4", "--gpio-openclose", help="door open/close mode relay (gpio)pin", default=21, type=int)
+    parser.add_argument("-2", "--gpio-opendoor", help="door open relay (gpio) pin", default=26, type=int)
+    parser.add_argument("-3", "--gpio-openhold", help="door open and hold mode relay (gpio) pin", default=20, type=int)
+    parser.add_argument("-4", "--gpio-openclose", help="door open/close mode relay (gpio) pin", default=21, type=int)
     parser.add_argument(
         "-B",
         "--pushbutton",

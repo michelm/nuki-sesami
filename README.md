@@ -1,15 +1,15 @@
 # Nuki Sesami
 
-Open (and hold) an electric door equipped with an _Nuki 3.0 Pro_ smart lock using a pushbutton and/or a smartphone using the _Nuki Sesami_ app.
+Open (and hold) an electric door equipped with a _Nuki 3.0 Pro_ smart lock using a pushbutton and/or a smartphone using the _Nuki Sesami_ app.
 
 ## Overview
 
-An electric door somehow needs to receive trigger signals for it to be _opened_, _closed_ or _held open_. The **Nuki Sesami** package can perform this logic for you when using an _ERREKA Smart Evolution Pro_ electric door controller in combination with an _Nuki 3.0 Pro_ smart lock.
+An electric door somehow needs to receive trigger signals for it to be _opened_, _closed_ or _held open_. The **Nuki Sesami** package can perform this logic for you when using an _ERREKA Smart Evolution Pro_ electric door controller in combination with a _Nuki 3.0 Pro_ smart lock.
 
 ![nuki-sesami-wiring](https://raw.githubusercontent.com/michelm/nuki-sesami/master/nuki-sesami-overview.png)
 
 The door will be _opened_ by the _Nuki Sesami_ service when the smart lock is _unlatched_ using the _Nuki Smartlock_ app. After a brief moment the door will close again.
-The door can also be  _opened_ **and** _held open_ by pressing a pushbutton connected to the _Raspberry Pi_ board on which the _Nuki Sesami_ service is running. When pressing this pushbutton again the door will be _closed_ again.
+The door can also be _opened_ **and** _held open_ by pressing a pushbutton connected to the _Raspberry Pi_ board on which the _Nuki Sesami_ service is running. When pressing this pushbutton again the door will be _closed_ again.
 Finally the door can be _opened_, _held open_ or _closed_ using the [_Nuki Sesami_ Smartphone App](https://github.com/michelm/nuki-sesami-app). Communication between the _Nuki Sesami_ service and the _Nuki 3.0_ smart lock is achieved using the _mqtt_ protocol; e.g. by running a _Mosquitto_ (**mqtt**) broker on the _Raspberry Pi_ board. Communication between the _Nuki Sesami_ service and the _Nuki Sesami_ smartphone app can be achieved using the _mqtt_ protocol or using _bluetooth_.
 
 ## Requirements
@@ -26,7 +26,7 @@ The following components are required when using this package:
 
 ## Installation and setup
 
-The package can be installed on the _Raspberry PI_ board using following commands:
+The package can be installed on the _Raspberry Pi_ board using the following commands:
 
 ```bash
 sudo apt update
@@ -41,7 +41,7 @@ In order for **nuki-sesami** to be able to communicate with the _Nuki_ smart loc
 ```bash
 #!/bin/bash
 #
-# Example script to setup a Mosquitto broker on a fresh RaspberryPi.
+# Example script to set up a Mosquitto broker on a fresh RaspberryPi.
 #
 set -e -o pipefail
 
@@ -68,9 +68,9 @@ echo "[INFO] verify if systemd services are running"
 sudo systemctl status mosquitto.service
 ```
 
-Once the _Mosquitto_ broker is running, the _Nuki_ smart lock can be configured to communicate with the _Mosquitto_ **mqtt** broker using the _Nuki Sesami_ app running on your smartphone:
+Once the _Mosquitto_ broker is running, the _Nuki_ smart lock can be configured to communicate with the _Mosquitto_ **mqtt** broker using the _Nuki_ app running on your smartphone:
 
-- Go to the setting of your smart lock, by pressing _Settings_ in the lower right of the screen
+- Go to the settings of your smart lock, by pressing _Settings_ in the lower right of the screen
 - Press _Features & Configuration_ and select the _MQTT_ feature
 - Enable the _MQTT_ feature and enter the following settings:
   - **Host name**: hostname of the _Raspberry Pi_ board running the _Mosquitto_ broker
@@ -116,8 +116,8 @@ sudo systemctl restart nuki-sesami-bluez
 
 Next pair all smartphones using the _Nuki Sesami_ app with the _Raspberry Pi_ board running the _Nuki Sesami_ services:
 
-- Lookup the bluetooth address and name of your smartphone
-- Ensure bluetooth is running on the _Raspberry pi_ board:
+- Look up the bluetooth address and name of your smartphone
+- Ensure bluetooth is running on the _Raspberry Pi_ board:
 
   - `sudo systemctl status bluetooth.service`
 
@@ -134,7 +134,7 @@ Next pair all smartphones using the _Nuki Sesami_ app with the _Raspberry Pi_ bo
 Repeat steps above for all smartphones that need to be paired with the _Raspberry Pi_ board.
 
 Final step is to configure the _ERREKA Smart Evolution Pro_ electric door controller to operate the electric door as per the _Nuki_ smart lock state.
-In the _BATS_ programming menu of the ERREKA door controller ensure the external switch for manual changing the operating mode is activated:
+In the _BATS_ programming menu of the ERREKA door controller ensure the external switch for manually changing the operating mode is activated:
 
 - Function **FC01** == OFF, the door will be in _open/close_ mode when switch is in position **I**
 - Function **FC07** == ON, the door will be in _open and hold_ mode when switch is in position **II**
@@ -145,10 +145,10 @@ Use wiring connection as depicted in the diagram below:
 
 ## Door controller operation
 
-Once the system has been setup as described above, the smartlock can be operated as per usual using the _Nuki_ smartphone app
+Once the system has been set up as described above, the smartlock can be operated as per usual using the _Nuki_ smartphone app
 and/or other _Nuki_ peripherals; like for instance the _Nuki Fob_.
 As soon as the smartlock state changes from _unlatching_ to _unlatched_ the electric door will be opened by means
-of the relay board using a short on/off puls on _Relay CH1_.
+of the relay board using a short on/off pulse on _Relay CH1_.
 
 The relay board can also be operated manually using a pushbutton. This is useful when the door needs to be opened without
 the _Nuki_ app or _Nuki_ peripherals and/or change the door operating mode.
@@ -158,11 +158,11 @@ The pushbutton logic can be as follows:
 and held open (_openhold mode_) until the pushbutton is pressed again (**default** logic).
 
 - **pushbutton-open** When pressing the pushbutton once the smartlock will be unlatched and the door will be opened. After a
-few seconds the door will automaticaly be closed again.
+few seconds the door will automatically be closed again.
 
 - **pushbutton-toggle** When pressing the pushbutton once the smartlock will be unlatched and the door will be opened. If during
 the opening phase the pushbutton is pressed again, the door will be kept open (_openhold mode_) until the pushbutton is pressed again.
 Otherwise the door will be closed again after a few seconds.
 
 Please note that when the system starts up, the door will be in _open/close_ mode; i.e. _Relay CH3_ will be active and _Relay CH2_
-will be inactive. This is to ensure the door can be opened and closed as per usual. When the system is in in _openhold_ mode the relay states will be flipped; i.e. the _Relay CH3_ will be inactive and _Relay CH2_ will be active.
+will be inactive. This is to ensure the door can be opened and closed as per usual. When the system is in _openhold_ mode the relay states will be flipped; i.e. the _Relay CH3_ will be inactive and _Relay CH2_ will be active.

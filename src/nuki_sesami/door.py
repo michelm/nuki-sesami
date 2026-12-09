@@ -176,7 +176,7 @@ class ElectricDoor:
     def activate(self, client: aiomqtt.Client, loop: asyncio.AbstractEventLoop) -> None:
         """Activates the electric door logic.
 
-        Initializes GPIO to pins to default state, publishes initial (relay) states
+        Initializes GPIO pins to default state, publishes initial (relay) states
         and modes on MQTT.
         Reset latched requests, if any, to 'unlatch' the lock; this may force the
         lock from its full lock; e.g. when (re)starting this service during night hours.

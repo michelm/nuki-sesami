@@ -38,7 +38,7 @@ class NukiLockState(IntEnum):
     """(RTO active) Door can be opened when user unlatches using the door handle."""
     locking = 4
     unlatched = 5
-    """The lock is inlatched and the door can be opened."""
+    """The lock is unlatched and the door can be opened."""
     unlocked2 = 6
     """The lock is in unlocked state in 'lock&go' mode."""
     unlatching = 7
@@ -50,7 +50,7 @@ class NukiLockState(IntEnum):
 class NukiLockAction(IntEnum):
     """Used for requesting the lock to change state.
 
-    >>> int(NukiLockAction.unlatch) == 1
+    >>> int(NukiLockAction.unlock) == 1
     True
     >>> int(NukiLockAction.lock) == 2
     True
@@ -80,9 +80,9 @@ class NukiLockAction(IntEnum):
     """Request lock&go with unlatch; deactivates continuous mode"""
     full_lock = 6
     fob = 80
-    """'without action"""
+    """without action"""
     button = 90
-    """without action)"""
+    """without action"""
 
 
 class NukiDoorsensorState(IntEnum):

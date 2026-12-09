@@ -1,6 +1,6 @@
 #!/bin/bash
 #
-# Example script to setup Nuki Sesami in a virtual environment
+# Example script to set up Nuki Sesami in a virtual environment
 # on a Raspberry Pi.
 # Assumes mosquitto is already installed and configured and required
 # system packages are installed.
@@ -53,7 +53,7 @@ nuki-sesami-admin setup \
     -C $closetime \
     -L $unlatchtime \
     --verbose
-# force to the services to write to log files
+# force the services to write to log files
 sudo systemctl restart nuki-sesami
 sudo systemctl restart nuki-sesami-bluez
 

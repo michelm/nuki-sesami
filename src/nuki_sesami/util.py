@@ -16,12 +16,12 @@ def getlogger(name: str, path: str, level: int = logging.INFO) -> Logger:
     """Returns a logger instance for the given name and path.
 
     The logger will use rotating log files with a maximum size of 1MB each
-    and upto a maximum of 10 log files.
+    and up to a maximum of 10 log files.
 
     Arguments:
     * name: name of the logger, e.g. 'nuki-sesami'
     * path: complete path for storing the log files, e.g. '/var/log/nuki-sesami'
-    * level: logging level, e.g; logging.DEBUG
+    * level: logging level, e.g. logging.DEBUG
 
     Returns:
     * logger: logger instance

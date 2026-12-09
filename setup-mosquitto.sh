@@ -1,6 +1,6 @@
 #!/bin/bash
 #
-# Example script to setup a Mosquitto broker on a fresh RaspberryPi.
+# Example script to set up a Mosquitto broker on a fresh RaspberryPi.
 #
 set -e -o pipefail
 
