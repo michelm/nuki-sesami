@@ -1,7 +1,12 @@
+import logging
 import os
+import subprocess
 import sys
+from unittest.mock import MagicMock, patch
 
-from nuki_sesami.util import get_config_path, get_prefix, is_virtual_env
+import pytest
+
+from nuki_sesami.util import get_config_path, get_prefix, is_virtual_env, run
 
 
 def test_is_virtual_env():
@@ -26,3 +31,32 @@ def test_get_config_path():
         assert path == os.path.join(sys.prefix, "etc", "nuki-sesami")
     else:
         assert path == os.path.join(os.path.expanduser("~"), ".config", "nuki-sesami")
+
+
+def test_run_dryrun():
+    logger = MagicMock(spec=logging.Logger)
+    with patch("subprocess.run") as mock_run:
+        run(["systemctl", "daemon-reload"], logger, check=True, dryrun=True)
+
+    mock_run.assert_not_called()
+    logger.info.assert_called_once_with("dryrun '%s'", "systemctl daemon-reload")
+
+
+def test_run_executes():
+    logger = MagicMock(spec=logging.Logger)
+    proc = subprocess.CompletedProcess(args=["echo", "hi"], returncode=0, stdout=b"hi\n", stderr=b"")
+    with patch("subprocess.run", return_value=proc) as mock_run:
+        run(["echo", "hi"], logger, check=True)
+
+    mock_run.assert_called_once_with(["echo", "hi"], check=True, capture_output=True)
+    logger.info.assert_any_call("run '%s'", "echo hi")
+    logger.info.assert_any_call("%s", "hi\n")
+
+
+def test_run_raises_on_error():
+    logger = MagicMock(spec=logging.Logger)
+    err = subprocess.CalledProcessError(returncode=1, cmd=["false"], stderr=b"failed\n")
+    with patch("subprocess.run", side_effect=err), pytest.raises(subprocess.CalledProcessError):
+        run(["false"], logger, check=True)
+
+    logger.exception.assert_called_once_with("%s", "failed\n")

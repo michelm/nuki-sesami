@@ -11,8 +11,7 @@ from nuki_sesami.error import SesamiArgError
 
 
 def test_get_systemctl():
-    assert get_systemctl(True) == ["echo", "/usr/bin/systemctl"]
-    assert get_systemctl(False) == ["systemctl"] if os.geteuid() == 0 else ["sudo", "systemctl"]
+    assert get_systemctl() == (["systemctl"] if os.geteuid() == 0 else ["sudo", "systemctl"])
 
 
 def test_get_systemd_service_fname():

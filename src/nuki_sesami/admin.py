@@ -38,9 +38,7 @@ SYSTEMD_DESCRIPTION = {
 }
 
 
-def get_systemctl(dryrun: bool) -> list[str]:
-    if dryrun:
-        return ["echo", "/usr/bin/systemctl"]
+def get_systemctl() -> list[str]:
     if os.geteuid() == 0:
         return ["systemctl"]
     return ["sudo", "systemctl"]
@@ -193,19 +191,18 @@ def create_systemd_service(logger: Logger, prefix: str, cpath: str, name: str, d
         f.write(SYSTEMD_TEMPLATE % (SYSTEMD_DESCRIPTION[name], prog, cpath))
         logger.info("created '%s'", fname)
 
-    if not dryrun:
-        src = fname
-        dst = get_systemd_service_fname("/", name)
-        if dst != src:
-            cmd = ["mv"] if os.geteuid() == 0 else ["sudo", "mv"]
-            run([*cmd, "-v", "-f", src, dst], logger, check=True)
+    src = fname
+    dst = get_systemd_service_fname("/", name)
+    if dst != src:
+        cmd = ["mv"] if os.geteuid() == 0 else ["sudo", "mv"]
+        run([*cmd, "-v", "-f", src, dst], logger, check=True, dryrun=dryrun)
 
-    systemctl = get_systemctl(dryrun)
+    systemctl = get_systemctl()
 
     try:
-        run([*systemctl, "daemon-reload"], logger, check=True)
-        run([*systemctl, "enable", name], logger, check=True)
-        run([*systemctl, "start", name], logger, check=True)
+        run([*systemctl, "daemon-reload"], logger, check=True, dryrun=dryrun)
+        run([*systemctl, "enable", name], logger, check=True, dryrun=dryrun)
+        run([*systemctl, "start", name], logger, check=True, dryrun=dryrun)
         logger.info("done")
     except subprocess.CalledProcessError:
         logger.exception("failed to install %s systemd service", name)
@@ -228,20 +225,20 @@ def services_install(logger: Logger, prefix: str, cpath: str, args: argparse.Nam
     create_systemd_service(logger, prefix, cpath, "nuki-sesami-bluez", args.dryrun)
 
 
-def systemd_service_remove(logger: Logger, prefix: str, systemctl: list[str], name: str) -> None:
+def systemd_service_remove(logger: Logger, prefix: str, systemctl: list[str], name: str, dryrun: bool) -> None:
     """Removes a systemd service."""
-    run([*systemctl, "stop", name], logger, check=False)
-    run([*systemctl, "disable", name], logger, check=False)
+    run([*systemctl, "stop", name], logger, check=False, dryrun=dryrun)
+    run([*systemctl, "disable", name], logger, check=False, dryrun=dryrun)
     fname = get_systemd_service_fname(prefix, name)
-    run(["/usr/bin/rm", "-vrf", fname], logger, check=False)
+    run(["/usr/bin/rm", "-vrf", fname], logger, check=False, dryrun=dryrun)
 
 
 def services_remove(logger: Logger, prefix: str, dryrun: bool) -> None:
     """Removes all nuki-sesami related systemd services."""
-    systemctl = get_systemctl(dryrun)
-    systemd_service_remove(logger, prefix, systemctl, "nuki-sesami")
-    systemd_service_remove(logger, prefix, systemctl, "nuki-sesami-bluez")
-    run([*systemctl, "daemon-reload"], logger, check=True)
+    systemctl = get_systemctl()
+    systemd_service_remove(logger, prefix, systemctl, "nuki-sesami", dryrun)
+    systemd_service_remove(logger, prefix, systemctl, "nuki-sesami-bluez", dryrun)
+    run([*systemctl, "daemon-reload"], logger, check=True, dryrun=dryrun)
 
 
 def main():

@@ -39,7 +39,7 @@ def getlogger(name: str, path: str, level: int = logging.INFO) -> Logger:
     return logger
 
 
-def run(cmd: list[str], logger: Logger, check: bool) -> None:
+def run(cmd: list[str], logger: Logger, check: bool, dryrun: bool = False) -> None:
     """Runs a command and redirects stdout and stderr to the logger.
 
     Throws a subprocess.CalledProcessError when check is True and the command
@@ -49,8 +49,13 @@ def run(cmd: list[str], logger: Logger, check: bool) -> None:
     * cmd: command to run, e.g. ['ls', '-l']
     * logger: logger instance
     * check: True to throw an exception when the command fails
+    * dryrun: only log the command without executing it
     """
-    logger.info("run '%s'", " ".join(cmd) if isinstance(cmd, list) else cmd)
+    logger.info("dryrun '%s'" if dryrun else "run '%s'", " ".join(cmd) if isinstance(cmd, list) else cmd)
+
+    if dryrun:
+        return
+
     try:
         proc = subprocess.run(cmd, check=check, capture_output=True)
         if proc.stdout:
