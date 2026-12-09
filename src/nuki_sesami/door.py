@@ -314,7 +314,7 @@ class ElectricDoor:
         self._nuki_action = action
 
     def on_lock_action_event(
-        self, action: NukiLockAction, trigger: NukiLockTrigger, auth_id: int, code_id: int, auto_unlock: bool
+        self, action: NukiLockAction, trigger: NukiLockTrigger, auth_id: int, code_id: int, auto_unlock: int
     ) -> None:
         self.logger.info(
             "(lock_action_event) action=%s, trigger=%s, auth-id=%i, code-id=%i, auto-unlock=%i",
@@ -383,7 +383,7 @@ async def mqtt_receiver(client: aiomqtt.Client, door: ElectricDoor) -> None:
             ev = [int(e) for e in payload.split(",")]
             action = NukiLockAction(ev[0])
             trigger = NukiLockTrigger(ev[1])
-            door.on_lock_action_event(action, trigger, ev[2], ev[3], bool(ev[4]))
+            door.on_lock_action_event(action, trigger, ev[2], ev[3], ev[4])
         elif topic == f"nuki/{door.nuki_device}/doorsensorState":
             door.on_doorsensor_state(NukiDoorsensorState(int(payload)))
         elif topic == f"sesami/{door.nuki_device}/request/state":
