@@ -301,14 +301,10 @@ def main():
     parser.add_argument("-L", "--lock-unlatch-time", help="lock unlatch time", default=4, type=int)
     parser.add_argument("-R", "--dryrun", help="dummy systemd installation", action="store_true")
     parser.add_argument("-V", "--verbose", help="be verbose", action="store_true")
-    parser.add_argument("-v", "--version", help="print version and exit", action="store_true")
+    version = importlib.metadata.version("nuki-sesami")
+    parser.add_argument("-v", "--version", help="print version and exit", action="version", version=version)
 
     args = parser.parse_args()
-    version = importlib.metadata.version("nuki-sesami")
-    if args.version:
-        print(version)  # noqa: T201
-        sys.exit(0)
-
     prefix = get_prefix()
     cpath = args.cpath or get_config_path()
     logpath = os.path.join(prefix, "var/log/nuki-sesami-setup")
