@@ -62,12 +62,10 @@ def create_config_file(logger: Logger, cpath: str, args: argparse.Namespace) -> 
     * args: argparse.Namespace, the command line arguments
     """
     if not args.device:
-        a = ["-d", "--device"]
-        raise SesamiArgError(a)
+        raise SesamiArgError(["-d", "--device"])
 
     if not args.blue_macaddr:
-        a = ["-m", "--blue-macaddr"]
-        raise SesamiArgError(a)
+        raise SesamiArgError(["-m", "--blue-macaddr"])
 
     fname = os.path.join(cpath, "config.json")
 
@@ -115,12 +113,10 @@ def create_auth_file(logger: Logger, cpath: str, username: str | None, password:
     * password: str, the MQTT password
     """
     if not username:
-        a = ["-U", "--username"]
-        raise SesamiArgError(a)
+        raise SesamiArgError(["-U", "--username"])
 
     if not password:
-        a = ["-P", "--password"]
-        raise SesamiArgError(a)
+        raise SesamiArgError(["-P", "--password"])
 
     os.makedirs(cpath, exist_ok=True)
     fname = os.path.join(cpath, "auth.json")
