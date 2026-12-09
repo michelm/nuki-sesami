@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import asyncio
 import datetime
-import logging
 from logging import Logger
 from typing import TYPE_CHECKING
 
