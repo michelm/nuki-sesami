@@ -2,11 +2,17 @@ import json
 import logging
 import os
 import stat
+import subprocess
 from unittest.mock import patch
 
 import pytest
 
-from nuki_sesami.admin import create_auth_file, get_systemctl, get_systemd_service_fname
+from nuki_sesami.admin import (
+    create_auth_file,
+    create_systemd_service,
+    get_systemctl,
+    get_systemd_service_fname,
+)
 from nuki_sesami.error import SesamiArgError
 
 
@@ -59,3 +65,57 @@ def test_create_auth_file_cleans_up_temp_on_failure(tmp_path):
     # Original auth.json remains intact and no temp files are left behind
     assert json.loads(auth_file.read_text()) == {"username": "sesami", "password": "original"}
     assert list(tmp_path.iterdir()) == [auth_file]
+
+
+def test_create_systemd_service_dryrun(tmp_path):
+    logger = logging.getLogger("test-admin")
+    with (
+        patch("shutil.which", return_value="/usr/local/bin/nuki-sesami"),
+        patch("subprocess.run") as mock_run,
+    ):
+        create_systemd_service(logger, str(tmp_path), "/etc/nuki-sesami", "nuki-sesami", dryrun=True)
+
+    service_file = tmp_path / "lib" / "systemd" / "system" / "nuki-sesami.service"
+    assert not service_file.exists()
+    assert list(tmp_path.iterdir()) == []
+    mock_run.assert_not_called()
+
+
+def test_create_systemd_service_creates_and_installs(tmp_path):
+    logger = logging.getLogger("test-admin")
+    with (
+        patch("shutil.which", return_value="/usr/local/bin/nuki-sesami"),
+        patch("nuki_sesami.admin.run") as mock_run,
+    ):
+        create_systemd_service(logger, str(tmp_path), "/etc/nuki-sesami", "nuki-sesami", dryrun=False)
+
+    service_file = tmp_path / "lib" / "systemd" / "system" / "nuki-sesami.service"
+    assert service_file.exists()
+    content = service_file.read_text()
+    assert "ExecStart=/usr/local/bin/nuki-sesami -c /etc/nuki-sesami" in content
+
+    mv_cmd = ["mv"] if os.geteuid() == 0 else ["sudo", "mv"]
+    systemctl = get_systemctl()
+    assert mock_run.call_count == 4
+    mock_run.assert_any_call(
+        [*mv_cmd, "-v", "-f", str(service_file), "/lib/systemd/system/nuki-sesami.service"],
+        logger,
+        check=True,
+        dryrun=False,
+    )
+    mock_run.assert_any_call([*systemctl, "daemon-reload"], logger, check=True, dryrun=False)
+    mock_run.assert_any_call([*systemctl, "enable", "nuki-sesami"], logger, check=True, dryrun=False)
+    mock_run.assert_any_call([*systemctl, "start", "nuki-sesami"], logger, check=True, dryrun=False)
+
+
+def test_create_systemd_service_mv_error_exits(tmp_path):
+    logger = logging.getLogger("test-admin")
+    err = subprocess.CalledProcessError(returncode=1, cmd=["mv"], stderr=b"permission denied")
+    with (
+        patch("shutil.which", return_value="/usr/local/bin/nuki-sesami"),
+        patch("nuki_sesami.admin.run", side_effect=err),
+        pytest.raises(SystemExit) as exc_info,
+    ):
+        create_systemd_service(logger, str(tmp_path), "/etc/nuki-sesami", "nuki-sesami", dryrun=False)
+
+    assert exc_info.value.code == 1

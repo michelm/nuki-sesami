@@ -183,23 +183,22 @@ def create_systemd_service(logger: Logger, prefix: str, cpath: str, name: str, d
 
     fname = get_systemd_service_fname(prefix, name)
 
-    d = os.path.dirname(fname)
-    if not os.path.exists(d):
-        os.makedirs(d)
-
-    with open(fname, "w+") as f:
-        f.write(SYSTEMD_TEMPLATE % (SYSTEMD_DESCRIPTION[name], prog, cpath))
+    if dryrun:
+        logger.info("dryrun create '%s'", fname)
+    else:
+        os.makedirs(os.path.dirname(fname), exist_ok=True)
+        with open(fname, "w") as f:
+            f.write(SYSTEMD_TEMPLATE % (SYSTEMD_DESCRIPTION[name], prog, cpath))
         logger.info("created '%s'", fname)
 
     src = fname
     dst = get_systemd_service_fname("/", name)
-    if dst != src:
-        cmd = ["mv"] if os.geteuid() == 0 else ["sudo", "mv"]
-        run([*cmd, "-v", "-f", src, dst], logger, check=True, dryrun=dryrun)
-
     systemctl = get_systemctl()
 
     try:
+        if dst != src:
+            cmd = ["mv"] if os.geteuid() == 0 else ["sudo", "mv"]
+            run([*cmd, "-v", "-f", src, dst], logger, check=True, dryrun=dryrun)
         run([*systemctl, "daemon-reload"], logger, check=True, dryrun=dryrun)
         run([*systemctl, "enable", name], logger, check=True, dryrun=dryrun)
         run([*systemctl, "start", name], logger, check=True, dryrun=dryrun)
