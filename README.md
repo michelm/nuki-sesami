@@ -45,27 +45,41 @@ In order for **nuki-sesami** to be able to communicate with the _Nuki_ smart loc
 #
 set -e -o pipefail
 
+PASSWORDS_FILE="/etc/mosquitto/passwords"
+CONF_FILE="/etc/mosquitto/mosquitto.conf"
+
 echo "[INFO] install packages and enable systemd service"
 sudo apt update
 sudo apt-get install -y mosquitto mosquitto-clients
 sudo systemctl enable mosquitto.service
 
-echo "[INFO] create passwords file"
-sudo touch /etc/mosquitto/passwords
-echo "nuki:secret1" | sudo tee -a /etc/mosquitto/passwords
-echo "sesami:secret2" | sudo tee -a /etc/mosquitto/passwords
-echo "android:secret3" | sudo tee -a /etc/mosquitto/passwords
-read -p "change passwords in /etc/mosquitto/passwords, press enter when done"
-sudo mosquitto_passwd -U /etc/mosquitto/passwords
+echo "[INFO] ensure mosquitto users exist in $PASSWORDS_FILE"
+for user in nuki sesami android; do
+    if ! sudo test -s "$PASSWORDS_FILE"; then
+        echo "[INFO] create passwords file and set password for user '$user'"
+        sudo mosquitto_passwd -c "$PASSWORDS_FILE" "$user"
+    elif ! sudo grep -q "^${user}:" "$PASSWORDS_FILE"; then
+        echo "[INFO] set password for user '$user'"
+        sudo mosquitto_passwd "$PASSWORDS_FILE" "$user"
+    fi
+done
+sudo chown root:mosquitto "$PASSWORDS_FILE"
+sudo chmod 0640 "$PASSWORDS_FILE"
 
 echo "[INFO] configure mosquitto; disallow anonymous access, set path to passwords file"
-echo "listener 1883" | sudo tee -a /etc/mosquitto/mosquitto.conf
-echo "allow_anonymous false" | sudo tee -a /etc/mosquitto/mosquitto.conf
-echo "password_file /etc/mosquitto/passwords" | sudo tee -a /etc/mosquitto/mosquitto.conf
+sudo touch "$CONF_FILE"
+for line in \
+    "listener 1883" \
+    "allow_anonymous false" \
+    "password_file $PASSWORDS_FILE"; do
+    if ! sudo grep -qxF "$line" "$CONF_FILE"; then
+        echo "$line" | sudo tee -a "$CONF_FILE" > /dev/null
+    fi
+done
 sudo systemctl restart mosquitto.service
 
-echo "[INFO] verify if systemd services are running"
-sudo systemctl status mosquitto.service
+echo "[INFO] verify if systemd service is running"
+sudo systemctl status --no-pager mosquitto.service
 ```
 
 Once the _Mosquitto_ broker is running, the _Nuki_ smart lock can be configured to communicate with the _Mosquitto_ **mqtt** broker using the _Nuki_ app running on your smartphone:
