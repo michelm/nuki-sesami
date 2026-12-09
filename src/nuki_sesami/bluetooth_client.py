@@ -141,6 +141,7 @@ def main():
         logger.debug("program terminated; keyboard interrupt")
     except Exception:
         logger.exception("something went wrong, exception")
+        sys.exit(1)
 
 
 if __name__ == "__main__":

@@ -346,6 +346,7 @@ def main():
         logger.info("program terminated")
     except Exception:
         logger.exception("admin action(%s) failed", args.action)
+        sys.exit(1)
 
 
 if __name__ == "__main__":
