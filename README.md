@@ -114,14 +114,14 @@ password=${NUKI_SESAMI_PASSWORD}
 pushbutton=${NUKI_SESAMI_PUSHBUTTON:-'openhold'}
 
 nuki-sesami-admin setup \
-    -d $device \
-    -H $host \
-    -m $macaddr \
-    -b $channel \
-    -n $backlog \
-    -U $username \
-    -P $password \
-    -B $pushbutton \
+    -d "$device" \
+    -H "$host" \
+    -m "$macaddr" \
+    -b "$channel" \
+    -n "$backlog" \
+    -U "$username" \
+    -P "$password" \
+    -B "$pushbutton" \
     --verbose
 
 sudo systemctl restart nuki-sesami
