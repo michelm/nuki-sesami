@@ -13,6 +13,7 @@ echo "[INFO] create passwords file"
 sudo touch /etc/mosquitto/passwords
 echo "nuki:secret1" | sudo tee -a /etc/mosquitto/passwords
 echo "sesami:secret2" | sudo tee -a /etc/mosquitto/passwords
+echo "android:secret3" | sudo tee -a /etc/mosquitto/passwords
 read -p "change passwords in /etc/mosquitto/passwords, press enter when done"
 sudo mosquitto_passwd -U /etc/mosquitto/passwords
 
