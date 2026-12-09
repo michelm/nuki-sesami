@@ -23,9 +23,9 @@ version=${NUKI_SESAMI_VERSION:-'0.0.0'}
 venv=${NUKI_SESAMI_VENV:-"nuki-sesami-$version"}
 package=${NUKI_SESAMI_PKG:-"nuki_sesami-$version-py3-none-any.whl"}
 
-if [ -d "$HOME/$venv" ] ; then
+if [ -n "$venv" ] && [ -d "$HOME/$venv" ] ; then
     echo "[INFO] removing virtual environment $HOME/$venv"
-    rm -Ir "$HOME/$venv"
+    rm -rf "$HOME/$venv"
 fi
 
 echo "[INFO] creating virtual environment $HOME/$venv"
