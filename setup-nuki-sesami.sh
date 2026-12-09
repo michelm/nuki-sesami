@@ -23,17 +23,17 @@ version=${NUKI_SESAMI_VERSION:-'0.0.0'}
 venv=${NUKI_SESAMI_VENV:-"nuki-sesami-$version"}
 package=${NUKI_SESAMI_PKG:-"nuki_sesami-$version-py3-none-any.whl"}
 
-if [ -d $HOME/$venv ] ; then
+if [ -d "$HOME/$venv" ] ; then
     echo "[INFO] removing virtual environment $HOME/$venv"
-    rm -Ir $HOME/$venv
+    rm -Ir "$HOME/$venv"
 fi
 
 echo "[INFO] creating virtual environment $HOME/$venv"
-python3 -m venv --system-site-packages $HOME/$venv/
+python3 -m venv --system-site-packages "$HOME/$venv/"
 
 echo "[INFO] installing package $package in virtual environment $HOME/$venv"
-source $HOME/$venv/bin/activate
-pip3 install $package
+source "$HOME/$venv/bin/activate"
+pip3 install "$package"
 
 echo "[INFO] removing old service log files"
 sudo rm -f /var/log/nuki-sesami/nuki-sesami.log
@@ -41,17 +41,17 @@ sudo rm -f /var/log/nuki-sesami-bluez/nuki-sesami-bluez.log
 
 echo "[INFO] configuring and starting nuki-sesami services"
 nuki-sesami-admin setup \
-    -d $device \
-    -H $host \
-    -m $macaddr \
-    -b $channel \
-    -n $backlog \
-    -U $username \
-    -P $password \
-    -B $pushbutton \
-    -O $opentime \
-    -C $closetime \
-    -L $unlatchtime \
+    -d "$device" \
+    -H "$host" \
+    -m "$macaddr" \
+    -b "$channel" \
+    -n "$backlog" \
+    -U "$username" \
+    -P "$password" \
+    -B "$pushbutton" \
+    -O "$opentime" \
+    -C "$closetime" \
+    -L "$unlatchtime" \
     --verbose
 # force the services to write to log files
 sudo systemctl restart nuki-sesami
