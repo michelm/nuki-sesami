@@ -33,15 +33,15 @@ async def activate(logger: Logger, config: SesamiConfig, version: str) -> None:
     else:
         strategy = OpenHoldStrategy()
 
-    door = ElectricDoor(logger, config, version, strategy)
+    loop = asyncio.get_running_loop()
+    door = ElectricDoor(logger, config, version, strategy, loop=loop)
 
     async for attempt in mqtt_retry_loop(logger):
         try:
             async with aiomqtt.Client(
                 config.mqtt_host, port=config.mqtt_port, username=config.mqtt_username, password=config.mqtt_password
             ) as client:
-                loop = asyncio.get_running_loop()
-                door.activate(client, loop)
+                door.activate(client)
                 device = door.nuki_device
                 await client.subscribe(f"nuki/{device}/state")
                 await client.subscribe(f"nuki/{device}/lockAction")

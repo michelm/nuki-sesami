@@ -1,10 +1,11 @@
 import asyncio
 import logging
+import threading
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
 from nuki_sesami.config import SesamiConfig
-from nuki_sesami.door import ElectricDoor, mqtt_receiver
+from nuki_sesami.door import ElectricDoor, mqtt_receiver, pushbutton_pressed
 from nuki_sesami.lock import NukiLockAction, NukiLockTrigger
 from nuki_sesami.logic import OpenHoldStrategy
 from nuki_sesami.state import PushbuttonLogic
@@ -41,8 +42,9 @@ def test_mqtt_receiver_lock_action_event_preserves_auto_unlock_int():
 
 def test_on_lock_action_event_stores_int_auto_unlock():
     logger = logging.getLogger("test-door")
+    loop = MagicMock(spec=asyncio.AbstractEventLoop)
     with patch("nuki_sesami.door.PushButton"), patch("nuki_sesami.door.Relay"):
-        door = ElectricDoor(logger, _make_config(), "2.3.0", OpenHoldStrategy())
+        door = ElectricDoor(logger, _make_config(), "2.3.0", OpenHoldStrategy(), loop=loop)
 
     door.on_lock_action_event(NukiLockAction.unlatch, NukiLockTrigger.button, 10, 20, 2)
 
@@ -50,3 +52,70 @@ def test_on_lock_action_event_stores_int_auto_unlock():
     assert isinstance(door._nuki_action_event.auto_unlock, int)
     assert not isinstance(door._nuki_action_event.auto_unlock, bool)
     assert door._nuki_action_event.auto_unlock == 2
+
+
+def test_pushbutton_pressed_marshals_onto_event_loop():
+    logger = MagicMock(spec=logging.Logger)
+    called_threads: list[int] = []
+
+    async def scenario():
+        loop = asyncio.get_running_loop()
+        loop_thread = threading.get_ident()
+        done = asyncio.Event()
+
+        strategy = MagicMock()
+
+        def handle_press(_door):
+            called_threads.append(threading.get_ident())
+            done.set()
+
+        strategy.on_pushbutton_pressed.side_effect = handle_press
+
+        with patch("nuki_sesami.door.PushButton"), patch("nuki_sesami.door.Relay"):
+            door = ElectricDoor(logger, _make_config(), "2.3.0", strategy, loop=loop)
+
+        button = SimpleNamespace(userdata=door, pin="GPIO2")
+        worker = threading.Thread(target=pushbutton_pressed, args=(button,))
+        worker.start()
+        worker.join()
+
+        await asyncio.wait_for(done.wait(), timeout=2.0)
+        assert called_threads == [loop_thread]
+        assert worker.ident != loop_thread
+
+    asyncio.run(scenario())
+
+
+def test_pushbutton_pressed_with_closed_loop_is_ignored():
+    logger = MagicMock(spec=logging.Logger)
+    strategy = MagicMock()
+    loop = MagicMock(spec=asyncio.AbstractEventLoop)
+    loop.is_closed.return_value = True
+
+    with patch("nuki_sesami.door.PushButton"), patch("nuki_sesami.door.Relay"):
+        door = ElectricDoor(logger, _make_config(), "2.3.0", strategy, loop=loop)
+
+    button = SimpleNamespace(userdata=door, pin="GPIO2")
+    pushbutton_pressed(button)
+
+    loop.call_soon_threadsafe.assert_not_called()
+    strategy.on_pushbutton_pressed.assert_not_called()
+    logger.warning.assert_called_once()
+
+
+def test_run_coroutine_closes_when_loop_closed():
+    logger = MagicMock(spec=logging.Logger)
+    loop = MagicMock(spec=asyncio.AbstractEventLoop)
+    loop.is_closed.return_value = True
+
+    with patch("nuki_sesami.door.PushButton"), patch("nuki_sesami.door.Relay"):
+        door = ElectricDoor(logger, _make_config(), "2.3.0", OpenHoldStrategy(), loop=loop)
+
+    async def dummy():
+        return None
+
+    coro = dummy()
+    door.run_coroutine(coro)
+
+    assert coro.cr_frame is None
+    logger.warning.assert_called_once()

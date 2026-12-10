@@ -118,7 +118,7 @@ class PushButton(Button):
 def pushbutton_pressed(button: PushButton) -> None:
     door = button.userdata
     door.logger.info("(input) door (open/hold/close) push button %s is pressed", button.pin)
-    door.on_pushbutton_pressed()
+    door.schedule_pushbutton_pressed()
 
 
 class ElectricDoor:
@@ -128,9 +128,18 @@ class ElectricDoor:
     it will activate a relay, e.g. using the 'RPi Relay Board', triggering the electric door to open.
     """
 
-    def __init__(self, logger: Logger, config: SesamiConfig, version: str, strategy: PushbuttonStrategy):
+    def __init__(
+        self,
+        logger: Logger,
+        config: SesamiConfig,
+        version: str,
+        strategy: PushbuttonStrategy,
+        loop: asyncio.AbstractEventLoop,
+    ):
         self._logger = logger
         self._version = version
+        self._loop = loop
+        self._mqtt = None
         self._nuki_device = config.nuki_device
         self._nuki_state = NukiLockState.undefined
         self._nuki_doorsensor = NukiDoorsensorState.unknown
@@ -149,8 +158,6 @@ class ElectricDoor:
         self._lock_unlatch_time = config.lock_unlatch_time
         self._background_tasks = set()
         self._strategy = strategy
-        self._mqtt = None
-        self._loop = None
 
     def run_coroutine(self, coroutine) -> None:
         """Wraps the coroutine into a task and schedules its execution
@@ -171,10 +178,13 @@ class ElectricDoor:
             self._background_tasks.add(task)
             task.add_done_callback(self._background_tasks.discard)
         except RuntimeError:
-            if self._loop:
+            if not self._loop.is_closed():
                 asyncio.run_coroutine_threadsafe(coroutine, self._loop)
+            else:
+                coroutine.close()
+                self.logger.warning("dropping coroutine; event loop not active")
 
-    def activate(self, client: aiomqtt.Client, loop: asyncio.AbstractEventLoop) -> None:
+    def activate(self, client: aiomqtt.Client) -> None:
         """Activates the electric door logic.
 
         Initializes GPIO pins to default state, publishes initial (relay) states
@@ -183,7 +193,6 @@ class ElectricDoor:
         lock from its full lock; e.g. when (re)starting this service during night hours.
         """
         self._mqtt = client
-        self._loop = loop
         self.logger.info("(relay) opendoor(0), openhold(0), openclose(1)")
         self._opendoor.off()
         self._openhold_mode.off()
@@ -371,6 +380,13 @@ class ElectricDoor:
         elif request == DoorRequestState.openhold and self.state != DoorState.openhold:
             self.state = DoorState.openhold
             self.unlatch()
+
+    def schedule_pushbutton_pressed(self) -> None:
+        """Schedules pushbutton handling on the asyncio event loop thread."""
+        if not self._loop.is_closed():
+            self._loop.call_soon_threadsafe(self.on_pushbutton_pressed)
+        else:
+            self.logger.warning("(input) ignoring pushbutton press; event loop not active")
 
     def on_pushbutton_pressed(self) -> None:
         self._strategy.on_pushbutton_pressed(self)
