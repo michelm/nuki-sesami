@@ -38,17 +38,7 @@ SYSTEMD_DESCRIPTION = {
 }
 
 
-def get_systemctl() -> list[str]:
-    if os.geteuid() == 0:
-        return ["systemctl"]
-    return ["sudo", "systemctl"]
-
-
-def get_systemd_service_fname(prefix: str, name: str) -> str:
-    return os.path.join(prefix, f"lib/systemd/system/{name}.service")
-
-
-def create_config_file(logger: Logger, cpath: str, args: argparse.Namespace) -> None:
+def config_file_create(logger: Logger, cpath: str, args: argparse.Namespace) -> None:
     """Creates a config file for nuki-sesami services.
 
     Writes the nuki lock device id, mqtt broker host and port, and bluetooth settings
@@ -93,13 +83,13 @@ def create_config_file(logger: Logger, cpath: str, args: argparse.Namespace) -> 
     if os.path.exists(fname):
         os.unlink(fname)
 
-    with open(fname, "w+") as f:
+    with open(fname, "w") as f:
         json.dump(config, f, indent=2)
     os.chmod(fname, stat.S_IRUSR | stat.S_IWUSR | stat.S_IRGRP)
     logger.info("created '%s'", fname)
 
 
-def create_auth_file(logger: Logger, cpath: str, username: str | None, password: str | None) -> None:
+def auth_file_create(logger: Logger, cpath: str, username: str | None, password: str | None) -> None:
     """Creates an auth file for nuki-sesami.
 
     The auth file contains the MQTT username and password.
@@ -136,7 +126,7 @@ def create_auth_file(logger: Logger, cpath: str, username: str | None, password:
     logger.info("created '%s'", fname)
 
 
-def create_clients_file(logger: Logger, cpath: str) -> None:
+def clients_file_create(logger: Logger, cpath: str) -> None:
     """Creates a (bluetooth) clients file for nuki-sesami services.
 
     The file contains a list of bluetooth clients. Each entry consists of
@@ -157,13 +147,13 @@ def create_clients_file(logger: Logger, cpath: str) -> None:
 
     clients = [{"macaddr": "00:00:00:00:00:00", "pubkey": ""}]
 
-    with open(fname, "w+") as f:
+    with open(fname, "w") as f:
         json.dump(clients, f, indent=2)
     os.chmod(fname, stat.S_IRUSR | stat.S_IWUSR | stat.S_IRGRP)
     logger.info("created '%s'", fname)
 
 
-def create_systemd_service(logger: Logger, prefix: str, cpath: str, name: str, dryrun: bool) -> None:
+def systemd_service_create(logger: Logger, cpath: str, name: str, dryrun: bool) -> None:
     """Create and start a systemd service for nuki-sesami.
 
     Creates the systemd service file, reloads the systemd daemon and
@@ -171,7 +161,6 @@ def create_systemd_service(logger: Logger, prefix: str, cpath: str, name: str, d
 
     Arguments:
     * logger: Logger, the logger
-    * prefix: str, the system root; e.g. '/'
     * cpath: str, the configuration path; e.g. '/etc/nuki-sesami'
     * name: str, the service name
     * dryrun: bool, if True, the service is not created
@@ -181,24 +170,20 @@ def create_systemd_service(logger: Logger, prefix: str, cpath: str, name: str, d
         logger.error("failed to detect '%s' binary", name)
         sys.exit(1)
 
-    fname = get_systemd_service_fname(prefix, name)
-
-    if dryrun:
-        logger.info("dryrun create '%s'", fname)
-    else:
-        os.makedirs(os.path.dirname(fname), exist_ok=True)
-        with open(fname, "w") as f:
-            f.write(SYSTEMD_TEMPLATE % (SYSTEMD_DESCRIPTION[name], prog, cpath))
-        logger.info("created '%s'", fname)
-
-    src = fname
-    dst = get_systemd_service_fname("/", name)
-    systemctl = get_systemctl()
+    dst = f"/lib/systemd/system/{name}.service"
+    systemctl = ["systemctl"] if os.geteuid() == 0 else ["sudo", "systemctl"]
 
     try:
-        if dst != src:
-            cmd = ["mv"] if os.geteuid() == 0 else ["sudo", "mv"]
-            run([*cmd, "-v", "-f", src, dst], logger, check=True, dryrun=dryrun)
+        if dryrun:
+            logger.info("dryrun create '%s'", dst)
+        else:
+            with tempfile.NamedTemporaryFile(mode="w", prefix=f"{name}.", suffix=".service") as f:
+                f.write(SYSTEMD_TEMPLATE % (SYSTEMD_DESCRIPTION[name], prog, cpath))
+                f.flush()
+                cmd = ["install"] if os.geteuid() == 0 else ["sudo", "install"]
+                run([*cmd, "-v", "-m", "0644", f.name, dst], logger, check=True, dryrun=dryrun)
+            logger.info("created '%s'", dst)
+
         run([*systemctl, "daemon-reload"], logger, check=True, dryrun=dryrun)
         run([*systemctl, "enable", name], logger, check=True, dryrun=dryrun)
         run([*systemctl, "start", name], logger, check=True, dryrun=dryrun)
@@ -208,35 +193,35 @@ def create_systemd_service(logger: Logger, prefix: str, cpath: str, name: str, d
         sys.exit(1)
 
 
-def services_install(logger: Logger, prefix: str, cpath: str, args: argparse.Namespace) -> None:
+def services_create(logger: Logger, cpath: str, args: argparse.Namespace) -> None:
     """Create nuki-sesami config files and installs systemd services.
 
     Arguments:
     * logger: Logger, the logger
-    * prefix: str, the system root; e.g. '/'
     * cpath: str, the configuration path; e.g. '/etc/nuki-sesami'
     * args: argparse.Namespace, the command line arguments
     """
-    create_config_file(logger, cpath, args)
-    create_auth_file(logger, cpath, args.username, args.password)
-    create_clients_file(logger, cpath)
-    create_systemd_service(logger, prefix, cpath, "nuki-sesami", args.dryrun)
-    create_systemd_service(logger, prefix, cpath, "nuki-sesami-bluez", args.dryrun)
+    config_file_create(logger, cpath, args)
+    auth_file_create(logger, cpath, args.username, args.password)
+    clients_file_create(logger, cpath)
+    systemd_service_create(logger, cpath, "nuki-sesami", args.dryrun)
+    systemd_service_create(logger, cpath, "nuki-sesami-bluez", args.dryrun)
 
 
-def systemd_service_remove(logger: Logger, prefix: str, systemctl: list[str], name: str, dryrun: bool) -> None:
+def systemd_service_remove(logger: Logger, systemctl: list[str], name: str, dryrun: bool) -> None:
     """Removes a systemd service."""
     run([*systemctl, "stop", name], logger, check=False, dryrun=dryrun)
     run([*systemctl, "disable", name], logger, check=False, dryrun=dryrun)
-    fname = get_systemd_service_fname(prefix, name)
-    run(["/usr/bin/rm", "-vrf", fname], logger, check=False, dryrun=dryrun)
+    fname = f"/lib/systemd/system/{name}.service"
+    cmd = ["rm"] if os.geteuid() == 0 else ["sudo", "rm"]
+    run([*cmd, "-vf", fname], logger, check=False, dryrun=dryrun)
 
 
-def services_remove(logger: Logger, prefix: str, dryrun: bool) -> None:
+def services_remove(logger: Logger, dryrun: bool) -> None:
     """Removes all nuki-sesami related systemd services."""
-    systemctl = get_systemctl()
-    systemd_service_remove(logger, prefix, systemctl, "nuki-sesami", dryrun)
-    systemd_service_remove(logger, prefix, systemctl, "nuki-sesami-bluez", dryrun)
+    systemctl = ["systemctl"] if os.geteuid() == 0 else ["sudo", "systemctl"]
+    systemd_service_remove(logger, systemctl, "nuki-sesami", dryrun)
+    systemd_service_remove(logger, systemctl, "nuki-sesami-bluez", dryrun)
     run([*systemctl, "daemon-reload"], logger, check=True, dryrun=dryrun)
 
 
@@ -335,9 +320,9 @@ def main():
 
     try:
         if args.action == "remove":
-            services_remove(logger, prefix, args.dryrun)
+            services_remove(logger, args.dryrun)
         else:
-            services_install(logger, prefix, cpath, args)
+            services_create(logger, cpath, args)
     except KeyboardInterrupt:
         logger.info("program terminated")
     except Exception:
