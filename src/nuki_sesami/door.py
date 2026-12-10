@@ -56,7 +56,9 @@ async def mqtt_publish_sesami_relay_opendoor_blink(client: aiomqtt.Client, devic
     await mqtt_publish_sesami_relay_state(client, device, "opendoor", logger, 0)
 
 
-async def timed_door_closed(door: ElectricDoor, open_time: float, close_time: float, check_interval: float = 3.0) -> None:
+async def timed_door_closed(
+    door: ElectricDoor, open_time: float, close_time: float, check_interval: float = 3.0
+) -> None:
     """Verifies and corrects the (logical) door state to closed when needed.
 
     Sometimes when opening the door, the door state is not updated to closed once the
@@ -277,7 +279,9 @@ class ElectricDoor:
         self._openclose_mode.off()
         if self._mqtt:
             for name, state in [("opendoor", 0), ("openhold", 1), ("openclose", 0)]:
-                self.run_coroutine(mqtt_publish_sesami_relay_state(self._mqtt, self.nuki_device, name, self.logger, state))
+                self.run_coroutine(
+                    mqtt_publish_sesami_relay_state(self._mqtt, self.nuki_device, name, self.logger, state)
+                )
             self.run_coroutine(mqtt_publish_sesami_mode(self._mqtt, self.nuki_device, self.logger, DoorMode.openhold))
 
     def close(self) -> None:
@@ -289,7 +293,9 @@ class ElectricDoor:
         self._openclose_mode.on()
         if self._mqtt:
             for name, state in [("opendoor", 0), ("openhold", 0), ("openclose", 1)]:
-                self.run_coroutine(mqtt_publish_sesami_relay_state(self._mqtt, self.nuki_device, name, self.logger, state))
+                self.run_coroutine(
+                    mqtt_publish_sesami_relay_state(self._mqtt, self.nuki_device, name, self.logger, state)
+                )
             self.run_coroutine(mqtt_publish_sesami_mode(self._mqtt, self.nuki_device, self.logger, DoorMode.openclose))
 
     def on_lock_state(self, lock: NukiLockState) -> None:

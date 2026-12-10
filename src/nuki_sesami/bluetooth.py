@@ -243,7 +243,9 @@ async def activate(logger: Logger, config: SesamiConfig, version: str) -> None:
     loop = asyncio.get_running_loop()
     sock = socket.socket(socket.AF_BLUETOOTH, socket.SOCK_STREAM, socket.BTPROTO_RFCOMM)
     sock.bind((config.bluetooth_macaddr, config.bluetooth_channel))
-    blueserver = await loop.create_server(lambda: SesamiBluetoothProtocol(agent), sock=sock, backlog=config.bluetooth_backlog)
+    blueserver = await loop.create_server(
+        lambda: SesamiBluetoothProtocol(agent), sock=sock, backlog=config.bluetooth_backlog
+    )
 
     async for attempt in mqtt_retry_loop(logger):
         try:
