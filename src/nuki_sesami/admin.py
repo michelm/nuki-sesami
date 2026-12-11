@@ -38,6 +38,26 @@ SYSTEMD_DESCRIPTION = {
 }
 
 
+def _write_json_atomic(cpath: str, filename: str, data: object, mode: int) -> str:
+    """Atomically writes JSON data to <cpath>/<filename> with the given permissions."""
+    os.makedirs(cpath, exist_ok=True)
+    fname = os.path.join(cpath, filename)
+    stem = os.path.splitext(filename)[0]
+    tmp_fname: str | None = None
+    try:
+        with tempfile.NamedTemporaryFile(mode="w", dir=cpath, prefix=f".{stem}.", suffix=".tmp", delete=False) as f:
+            tmp_fname = f.name
+            json.dump(data, f, indent=2)
+            f.flush()
+            os.fchmod(f.fileno(), mode)
+        os.replace(tmp_fname, fname)
+    except Exception:
+        if tmp_fname and os.path.exists(tmp_fname):
+            os.unlink(tmp_fname)
+        raise
+    return fname
+
+
 def config_file_create(logger: Logger, cpath: str, args: argparse.Namespace) -> None:
     """Creates a config file for nuki-sesami services.
 
@@ -54,12 +74,6 @@ def config_file_create(logger: Logger, cpath: str, args: argparse.Namespace) -> 
 
     if not args.blue_macaddr:
         raise SesamiArgError(["-m", "--blue-macaddr"])
-
-    fname = os.path.join(cpath, "config.json")
-
-    d = os.path.dirname(fname)
-    if not os.path.exists(d):
-        os.makedirs(d)
 
     config = {
         "nuki": {"device": args.device},
@@ -80,12 +94,7 @@ def config_file_create(logger: Logger, cpath: str, args: argparse.Namespace) -> 
         "lock-unlatch-time": args.lock_unlatch_time,
     }
 
-    if os.path.exists(fname):
-        os.unlink(fname)
-
-    with open(fname, "w") as f:
-        json.dump(config, f, indent=2)
-    os.chmod(fname, stat.S_IRUSR | stat.S_IWUSR | stat.S_IRGRP)
+    fname = _write_json_atomic(cpath, "config.json", config, stat.S_IRUSR | stat.S_IWUSR | stat.S_IRGRP)
     logger.info("created '%s'", fname)
 
 
@@ -106,23 +115,8 @@ def auth_file_create(logger: Logger, cpath: str, username: str | None, password:
     if not password:
         raise SesamiArgError(["-P", "--password"])
 
-    os.makedirs(cpath, exist_ok=True)
-    fname = os.path.join(cpath, "auth.json")
     auth = {"username": username, "password": password}
-
-    tmp_fname: str | None = None
-    try:
-        with tempfile.NamedTemporaryFile(mode="w", dir=cpath, prefix=".auth.", suffix=".tmp", delete=False) as f:
-            tmp_fname = f.name
-            json.dump(auth, f, indent=2)
-            f.flush()
-            os.fchmod(f.fileno(), stat.S_IRUSR)
-        os.replace(tmp_fname, fname)
-    except Exception:
-        if tmp_fname and os.path.exists(tmp_fname):
-            os.unlink(tmp_fname)
-        raise
-
+    fname = _write_json_atomic(cpath, "auth.json", auth, stat.S_IRUSR)
     logger.info("created '%s'", fname)
 
 
@@ -137,19 +131,11 @@ def clients_file_create(logger: Logger, cpath: str) -> None:
     * logger: Logger, the logger
     * cpath: str, the configuration path; e.g. '/etc/nuki-sesami'
     """
-    fname = os.path.join(cpath, "clients.json")
-    if os.path.exists(fname):
+    if os.path.exists(os.path.join(cpath, "clients.json")):
         return
 
-    d = os.path.dirname(fname)
-    if not os.path.exists(d):
-        os.makedirs(d)
-
     clients = [{"macaddr": "00:00:00:00:00:00", "pubkey": ""}]
-
-    with open(fname, "w") as f:
-        json.dump(clients, f, indent=2)
-    os.chmod(fname, stat.S_IRUSR | stat.S_IWUSR | stat.S_IRGRP)
+    fname = _write_json_atomic(cpath, "clients.json", clients, stat.S_IRUSR | stat.S_IWUSR | stat.S_IRGRP)
     logger.info("created '%s'", fname)
 
 

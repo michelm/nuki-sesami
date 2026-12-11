@@ -1,3 +1,4 @@
+import argparse
 import json
 import logging
 import os
@@ -9,11 +10,78 @@ import pytest
 
 from nuki_sesami.admin import (
     auth_file_create,
+    clients_file_create,
+    config_file_create,
     services_remove,
     systemd_service_create,
     systemd_service_remove,
 )
 from nuki_sesami.error import SesamiArgError
+
+
+def _make_setup_args(**overrides) -> argparse.Namespace:
+    defaults = {
+        "device": "3807B7EC",
+        "host": "localhost",
+        "port": 1883,
+        "blue_macaddr": "B8:27:EB:B9:2A:F0",
+        "blue_channel": 4,
+        "blue_backlog": 10,
+        "gpio_pushbutton": 2,
+        "gpio_opendoor": 26,
+        "gpio_openhold": 20,
+        "gpio_openclose": 21,
+        "pushbutton": "openhold",
+        "door_open_time": 40,
+        "door_close_time": 10,
+        "lock_unlatch_time": 4,
+    }
+    defaults.update(overrides)
+    return argparse.Namespace(**defaults)
+
+
+def test_config_file_create_creates_and_overwrites(tmp_path):
+    logger = logging.getLogger("test-admin")
+    cpath = tmp_path / "nested" / "config"
+    expected_mode = stat.S_IRUSR | stat.S_IWUSR | stat.S_IRGRP
+
+    config_file_create(logger, str(cpath), _make_setup_args(device="11111111"))
+
+    config_file = cpath / "config.json"
+    assert json.loads(config_file.read_text())["nuki"]["device"] == "11111111"
+    assert stat.S_IMODE(config_file.stat().st_mode) == expected_mode
+    assert list(cpath.iterdir()) == [config_file]
+
+    config_file_create(logger, str(cpath), _make_setup_args(device="22222222", port=1884))
+
+    data = json.loads(config_file.read_text())
+    assert data["nuki"]["device"] == "22222222"
+    assert data["mqtt"]["port"] == 1884
+    assert stat.S_IMODE(config_file.stat().st_mode) == expected_mode
+    assert list(cpath.iterdir()) == [config_file]
+
+
+def test_config_file_create_missing_args(tmp_path):
+    logger = logging.getLogger("test-admin")
+
+    with pytest.raises(SesamiArgError):
+        config_file_create(logger, str(tmp_path), _make_setup_args(device=None))
+
+    with pytest.raises(SesamiArgError):
+        config_file_create(logger, str(tmp_path), _make_setup_args(blue_macaddr=""))
+
+
+def test_config_file_create_cleans_up_temp_on_failure(tmp_path):
+    logger = logging.getLogger("test-admin")
+    config_file_create(logger, str(tmp_path), _make_setup_args(device="11111111"))
+    config_file = tmp_path / "config.json"
+
+    with patch("os.replace", side_effect=OSError("disk full")), pytest.raises(OSError, match="disk full"):
+        config_file_create(logger, str(tmp_path), _make_setup_args(device="22222222"))
+
+    # Original config.json remains intact and no temp files are left behind
+    assert json.loads(config_file.read_text())["nuki"]["device"] == "11111111"
+    assert list(tmp_path.iterdir()) == [config_file]
 
 
 def test_auth_file_create_creates_and_overwrites(tmp_path):
@@ -56,6 +124,36 @@ def test_auth_file_create_cleans_up_temp_on_failure(tmp_path):
     # Original auth.json remains intact and no temp files are left behind
     assert json.loads(auth_file.read_text()) == {"username": "sesami", "password": "original"}
     assert list(tmp_path.iterdir()) == [auth_file]
+
+
+def test_clients_file_create_creates_and_preserves_existing(tmp_path):
+    logger = logging.getLogger("test-admin")
+    cpath = tmp_path / "nested" / "config"
+    expected_mode = stat.S_IRUSR | stat.S_IWUSR | stat.S_IRGRP
+
+    clients_file_create(logger, str(cpath))
+
+    clients_file = cpath / "clients.json"
+    assert json.loads(clients_file.read_text()) == [{"macaddr": "00:00:00:00:00:00", "pubkey": ""}]
+    assert stat.S_IMODE(clients_file.stat().st_mode) == expected_mode
+    assert list(cpath.iterdir()) == [clients_file]
+
+    # Existing clients.json must not be overwritten
+    custom = [{"macaddr": "AA:BB:CC:DD:EE:FF", "pubkey": "key123"}]
+    clients_file.write_text(json.dumps(custom))
+    clients_file_create(logger, str(cpath))
+
+    assert json.loads(clients_file.read_text()) == custom
+    assert list(cpath.iterdir()) == [clients_file]
+
+
+def test_clients_file_create_cleans_up_temp_on_failure(tmp_path):
+    logger = logging.getLogger("test-admin")
+
+    with patch("os.replace", side_effect=OSError("disk full")), pytest.raises(OSError, match="disk full"):
+        clients_file_create(logger, str(tmp_path))
+
+    assert list(tmp_path.iterdir()) == []
 
 
 def test_systemd_service_create_dryrun():
