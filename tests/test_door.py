@@ -4,6 +4,8 @@ import threading
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
+import pytest
+
 from nuki_sesami.config import SesamiConfig
 from nuki_sesami.door import ElectricDoor, mqtt_receiver, pushbutton_pressed
 from nuki_sesami.lock import NukiLockAction, NukiLockTrigger
@@ -119,3 +121,74 @@ def test_run_coroutine_closes_when_loop_closed():
 
     assert coro.cr_frame is None
     logger.warning.assert_called_once()
+
+
+def test_electric_door_initializes_state_and_relays_before_pushbutton_callback():
+    logger = MagicMock(spec=logging.Logger)
+    loop = MagicMock(spec=asyncio.AbstractEventLoop)
+    loop.is_closed.return_value = False
+    callback_verified = False
+
+    class FakePushButton:
+        def __init__(self, pin, userdata, *_args, **_kwargs):
+            self.pin = pin
+            self.userdata = userdata
+            self._when_pressed = None
+
+        @property
+        def when_pressed(self):
+            return self._when_pressed
+
+        @when_pressed.setter
+        def when_pressed(self, callback):
+            nonlocal callback_verified
+            door = self.userdata
+            for attr in (
+                "_logger",
+                "_version",
+                "_loop",
+                "_mqtt",
+                "_background_tasks",
+                "_strategy",
+                "_nuki_device",
+                "_nuki_state",
+                "_nuki_doorsensor",
+                "_nuki_action",
+                "_nuki_action_event",
+                "_state",
+                "_state_changed",
+                "_door_opened",
+                "_door_open_time",
+                "_door_close_time",
+                "_lock_unlatch_time",
+                "_opendoor",
+                "_openhold_mode",
+                "_openclose_mode",
+                "_pushbutton",
+            ):
+                assert hasattr(door, attr)
+            assert callback is pushbutton_pressed
+            # Simulate a GPIO interrupt firing as soon as when_pressed is attached
+            callback(self)
+            self._when_pressed = callback
+            callback_verified = True
+
+    with patch("nuki_sesami.door.PushButton", FakePushButton), patch("nuki_sesami.door.Relay"):
+        door = ElectricDoor(logger, _make_config(), "2.3.0", OpenHoldStrategy(), loop=loop)
+
+    assert callback_verified
+    loop.call_soon_threadsafe.assert_called_once_with(door.on_pushbutton_pressed)
+
+
+def test_electric_door_skips_pushbutton_init_when_relay_init_fails():
+    logger = MagicMock(spec=logging.Logger)
+    loop = MagicMock(spec=asyncio.AbstractEventLoop)
+
+    with (
+        patch("nuki_sesami.door.Relay", side_effect=RuntimeError("gpio init failed")),
+        patch("nuki_sesami.door.PushButton") as mock_pushbutton,
+        pytest.raises(RuntimeError, match="gpio init failed"),
+    ):
+        ElectricDoor(logger, _make_config(), "2.3.0", OpenHoldStrategy(), loop=loop)
+
+    mock_pushbutton.assert_not_called()

@@ -140,24 +140,24 @@ class ElectricDoor:
         self._version = version
         self._loop = loop
         self._mqtt = None
+        self._background_tasks = set()
+        self._strategy = strategy
         self._nuki_device = config.nuki_device
         self._nuki_state = NukiLockState.undefined
         self._nuki_doorsensor = NukiDoorsensorState.unknown
         self._nuki_action = None
         self._nuki_action_event = None
-        self._pushbutton = PushButton(config.gpio_pushbutton, self, bounce_time=1.0)
-        self._pushbutton.when_pressed = pushbutton_pressed
-        self._opendoor = Relay(config.gpio_opendoor, False)
-        self._openhold_mode = Relay(config.gpio_openhold_mode, False)
-        self._openclose_mode = Relay(config.gpio_openclose_mode, False)
         self._state = DoorState.closed
         self._state_changed = datetime.datetime.now(tz=datetime.UTC)
         self._door_opened = False
         self._door_open_time = config.door_open_time
         self._door_close_time = config.door_close_time
         self._lock_unlatch_time = config.lock_unlatch_time
-        self._background_tasks = set()
-        self._strategy = strategy
+        self._opendoor = Relay(config.gpio_opendoor, False)
+        self._openhold_mode = Relay(config.gpio_openhold_mode, False)
+        self._openclose_mode = Relay(config.gpio_openclose_mode, False)
+        self._pushbutton = PushButton(config.gpio_pushbutton, self, bounce_time=1.0)
+        self._pushbutton.when_pressed = pushbutton_pressed
 
     def run_coroutine(self, coroutine) -> None:
         """Wraps the coroutine into a task and schedules its execution
