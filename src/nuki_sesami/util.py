@@ -85,6 +85,17 @@ def get_config_path() -> str:
         return os.path.join(sys.prefix, "etc", "nuki-sesami")
     return os.path.join(os.path.expanduser("~"), ".config", "nuki-sesami")
 
+
+def mqtt_payload_decode(payload: bytes | bytearray | str | int | float | None) -> str:
+    """Decodes an MQTT message payload to a UTF-8 string."""
+    if isinstance(payload, bytes | bytearray):
+        return payload.decode()
+    if isinstance(payload, str):
+        return payload
+    msg = f"unsupported MQTT payload type: {type(payload).__name__}"
+    raise TypeError(msg)
+
+
 async def mqtt_retry_loop(logger: Logger, interval: int = 5):
     """Yields at start of each retry attempt.
 

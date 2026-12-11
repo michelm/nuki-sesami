@@ -15,7 +15,7 @@ import aiomqtt
 from nuki_sesami.config import SesamiConfig, get_config
 from nuki_sesami.lock import NukiDoorsensorState, NukiLockState
 from nuki_sesami.state import DoorMode, DoorRequestState, DoorState
-from nuki_sesami.util import get_config_path, get_prefix, getlogger, mqtt_retry_loop
+from nuki_sesami.util import get_config_path, get_prefix, getlogger, mqtt_payload_decode, mqtt_retry_loop
 
 
 async def mqtt_publish_sesami_request_state(client, agent, state: DoorRequestState) -> None:
@@ -217,25 +217,38 @@ class SesamiBluetoothAgent:
         self.publish_status()
 
 
+def _apply_mqtt_message(agent: SesamiBluetoothAgent, device: str, topic: str, payload: str) -> None:
+    if topic == f"nuki/{device}/state":
+        agent.nuki_lock = NukiLockState(int(payload))
+    elif topic == f"nuki/{device}/doorsensorState":
+        agent.nuki_doorsensor = NukiDoorsensorState(int(payload))
+    elif topic == f"sesami/{device}/state":
+        agent.door_state = DoorState(int(payload))
+    elif topic == f"sesami/{device}/mode":
+        agent.door_mode = DoorMode(int(payload))
+    elif topic == f"sesami/{device}/relay/openclose":
+        agent.relay_openclose = bool(int(payload))
+    elif topic == f"sesami/{device}/relay/openhold":
+        agent.relay_openhold = bool(int(payload))
+    elif topic == f"sesami/{device}/relay/opendoor":
+        agent.relay_opendoor = bool(int(payload))
+
+
 async def mqtt_receiver(client: aiomqtt.Client, agent: SesamiBluetoothAgent) -> None:
+    device = agent.nuki_device
     async for msg in client.messages:
-        payload = msg.payload.decode()
         topic = str(msg.topic)
+        try:
+            payload = mqtt_payload_decode(msg.payload)
+        except (UnicodeDecodeError, TypeError) as err:
+            agent.logger.warning("[mqtt] ignoring undecodable payload on %s: %s", topic, err)
+            continue
+
         agent.logger.info("[mqtt] receive %s=%s", topic, payload)
-        if topic == f"nuki/{agent.nuki_device}/state":
-            agent.nuki_lock = NukiLockState(int(payload))
-        elif topic == f"nuki/{agent.nuki_device}/doorsensorState":
-            agent.nuki_doorsensor = NukiDoorsensorState(int(payload))
-        elif topic == f"sesami/{agent.nuki_device}/state":
-            agent.door_state = DoorState(int(payload))
-        elif topic == f"sesami/{agent.nuki_device}/mode":
-            agent.door_mode = DoorMode(int(payload))
-        elif topic == f"sesami/{agent.nuki_device}/relay/openclose":
-            agent.relay_openclose = bool(int(payload))
-        elif topic == f"sesami/{agent.nuki_device}/relay/openhold":
-            agent.relay_openhold = bool(int(payload))
-        elif topic == f"sesami/{agent.nuki_device}/relay/opendoor":
-            agent.relay_opendoor = bool(int(payload))
+        try:
+            _apply_mqtt_message(agent, device, topic, payload)
+        except ValueError as err:
+            agent.logger.warning("[mqtt] ignoring invalid payload on %s (%r): %s", topic, payload, err)
 
 
 async def activate(logger: Logger, config: SesamiConfig, version: str) -> None:

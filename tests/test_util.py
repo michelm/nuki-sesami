@@ -6,7 +6,7 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
-from nuki_sesami.util import get_config_path, get_prefix, is_virtual_env, run
+from nuki_sesami.util import get_config_path, get_prefix, is_virtual_env, mqtt_payload_decode, run
 
 
 def test_is_virtual_env():
@@ -60,3 +60,20 @@ def test_run_raises_on_error():
         run(["false"], logger, check=True)
 
     logger.exception.assert_called_once_with("%s", "failed\n")
+
+
+def test_mqtt_payload_decode_valid():
+    assert mqtt_payload_decode(b"42") == "42"
+    assert mqtt_payload_decode(bytearray(b"3,2,1,0,0")) == "3,2,1,0,0"
+    assert mqtt_payload_decode("hello") == "hello"
+
+
+def test_mqtt_payload_decode_invalid():
+    with pytest.raises(UnicodeDecodeError):
+        mqtt_payload_decode(b"\xff\xfe")
+
+    with pytest.raises(TypeError, match="unsupported MQTT payload type"):
+        mqtt_payload_decode(None)
+
+    with pytest.raises(TypeError, match="unsupported MQTT payload type"):
+        mqtt_payload_decode(123)

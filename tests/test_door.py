@@ -8,7 +8,7 @@ import pytest
 
 from nuki_sesami.config import SesamiConfig
 from nuki_sesami.door import ElectricDoor, mqtt_receiver, pushbutton_pressed
-from nuki_sesami.lock import NukiLockAction, NukiLockTrigger
+from nuki_sesami.lock import NukiLockAction, NukiLockState, NukiLockTrigger
 from nuki_sesami.logic import OpenHoldStrategy
 from nuki_sesami.state import PushbuttonLogic
 
@@ -192,3 +192,32 @@ def test_electric_door_skips_pushbutton_init_when_relay_init_fails():
         ElectricDoor(logger, _make_config(), "2.3.0", OpenHoldStrategy(), loop=loop)
 
     mock_pushbutton.assert_not_called()
+
+
+def test_mqtt_receiver_ignores_malformed_payloads_and_continues():
+    async def messages():
+        yield SimpleNamespace(topic="nuki/12345678/state", payload=b"\xff\xfe")
+        yield SimpleNamespace(topic="nuki/12345678/state", payload=None)
+        yield SimpleNamespace(topic="nuki/12345678/state", payload=b"")
+        yield SimpleNamespace(topic="nuki/12345678/state", payload=b"not-an-int")
+        yield SimpleNamespace(topic="nuki/12345678/state", payload=b"999")
+        yield SimpleNamespace(topic="nuki/12345678/lockAction", payload=b"999")
+        yield SimpleNamespace(topic="nuki/12345678/lockActionEvent", payload=b"3,2,10")
+        yield SimpleNamespace(topic="nuki/12345678/lockActionEvent", payload=b"3,173,10,20,0")
+        yield SimpleNamespace(topic="nuki/12345678/doorsensorState", payload=b"99")
+        yield SimpleNamespace(topic="sesami/12345678/request/state", payload=b"99")
+        # Valid message after malformed ones must still be processed
+        yield SimpleNamespace(topic="nuki/12345678/state", payload=b"5")
+
+    client = SimpleNamespace(messages=messages())
+    door = MagicMock()
+    door.nuki_device = "12345678"
+
+    asyncio.run(mqtt_receiver(client, door))
+
+    door.on_lock_state.assert_called_once_with(NukiLockState.unlatched)
+    door.on_lock_action.assert_not_called()
+    door.on_lock_action_event.assert_not_called()
+    door.on_doorsensor_state.assert_not_called()
+    door.on_door_request.assert_not_called()
+    assert door.logger.warning.call_count == 10

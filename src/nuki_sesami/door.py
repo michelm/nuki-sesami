@@ -11,6 +11,7 @@ from gpiozero import Button, DigitalOutputDevice
 from nuki_sesami.config import SesamiConfig
 from nuki_sesami.lock import NukiDoorsensorState, NukiLockAction, NukiLockActionEvent, NukiLockState, NukiLockTrigger
 from nuki_sesami.state import DoorMode, DoorOpenTrigger, DoorRequestState, DoorState
+from nuki_sesami.util import mqtt_payload_decode
 
 if TYPE_CHECKING:
     from nuki_sesami.logic import PushbuttonStrategy
@@ -392,21 +393,37 @@ class ElectricDoor:
         self._strategy.on_pushbutton_pressed(self)
 
 
+def _apply_mqtt_message(door: ElectricDoor, device: str, topic: str, payload: str) -> None:
+    if topic == f"nuki/{device}/state":
+        door.on_lock_state(NukiLockState(int(payload)))
+    elif topic == f"nuki/{device}/lockAction":
+        door.on_lock_action(NukiLockAction(int(payload)))
+    elif topic == f"nuki/{device}/lockActionEvent":
+        ev = [int(e) for e in payload.split(",")]
+        if len(ev) < 5:
+            err_msg = f"expected at least 5 fields, got {len(ev)}"
+            raise ValueError(err_msg)
+        action = NukiLockAction(ev[0])
+        trigger = NukiLockTrigger(ev[1])
+        door.on_lock_action_event(action, trigger, ev[2], ev[3], ev[4])
+    elif topic == f"nuki/{device}/doorsensorState":
+        door.on_doorsensor_state(NukiDoorsensorState(int(payload)))
+    elif topic == f"sesami/{device}/request/state":
+        door.on_door_request(DoorRequestState(int(payload)))
+
+
 async def mqtt_receiver(client: aiomqtt.Client, door: ElectricDoor) -> None:
+    device = door.nuki_device
     async for msg in client.messages:
-        payload = msg.payload.decode()
         topic = str(msg.topic)
+        try:
+            payload = mqtt_payload_decode(msg.payload)
+        except (UnicodeDecodeError, TypeError) as err:
+            door.logger.warning("[mqtt] ignoring undecodable payload on %s: %s", topic, err)
+            continue
+
         door.logger.info("[mqtt] receive %s=%s", topic, payload)
-        if topic == f"nuki/{door.nuki_device}/state":
-            door.on_lock_state(NukiLockState(int(payload)))
-        elif topic == f"nuki/{door.nuki_device}/lockAction":
-            door.on_lock_action(NukiLockAction(int(payload)))
-        elif topic == f"nuki/{door.nuki_device}/lockActionEvent":
-            ev = [int(e) for e in payload.split(",")]
-            action = NukiLockAction(ev[0])
-            trigger = NukiLockTrigger(ev[1])
-            door.on_lock_action_event(action, trigger, ev[2], ev[3], ev[4])
-        elif topic == f"nuki/{door.nuki_device}/doorsensorState":
-            door.on_doorsensor_state(NukiDoorsensorState(int(payload)))
-        elif topic == f"sesami/{door.nuki_device}/request/state":
-            door.on_door_request(DoorRequestState(int(payload)))
+        try:
+            _apply_mqtt_message(door, device, topic, payload)
+        except ValueError as err:
+            door.logger.warning("[mqtt] ignoring invalid payload on %s (%r): %s", topic, payload, err)
