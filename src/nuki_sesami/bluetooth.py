@@ -100,6 +100,7 @@ class SesamiBluetoothAgent:
         self._relay_opendoor = False
         self._protocols: list[SesamiBluetoothProtocol] = []
         self._background_tasks: set[asyncio.Task] = set()
+        self._status_task: asyncio.Task | None = None
         self._mqtt: aiomqtt.Client | None = None
 
     def add_protocol(self, protocol: SesamiBluetoothProtocol) -> None:
@@ -109,10 +110,11 @@ class SesamiBluetoothAgent:
         if protocol in self._protocols:
             self._protocols.remove(protocol)
 
-    def run_coroutine(self, coroutine) -> None:
+    def run_coroutine(self, coroutine) -> asyncio.Task:
         task = asyncio.create_task(coroutine)
         self._background_tasks.add(task)
         task.add_done_callback(self._background_tasks.discard)
+        return task
 
     def get_status(self) -> dict:
         return {
@@ -137,7 +139,13 @@ class SesamiBluetoothAgent:
 
     def activate(self, client: aiomqtt.Client) -> None:
         self._mqtt = client
-        self.run_coroutine(bluetooth_publish_sesami_status(self))
+        if self._status_task is None or self._status_task.done():
+            self._status_task = self.run_coroutine(bluetooth_publish_sesami_status(self))
+
+    def deactivate(self) -> None:
+        if self._status_task is not None and not self._status_task.done():
+            self._status_task.cancel()
+        self._status_task = None
 
     @property
     def logger(self) -> Logger:
@@ -260,26 +268,31 @@ async def activate(logger: Logger, config: SesamiConfig, version: str) -> None:
         lambda: SesamiBluetoothProtocol(agent), sock=sock, backlog=config.bluetooth_backlog
     )
 
-    async for attempt in mqtt_retry_loop(logger):
-        try:
-            async with aiomqtt.Client(
-                config.mqtt_host, port=config.mqtt_port, username=config.mqtt_username, password=config.mqtt_password
-            ) as client:
-                agent.activate(client)
-                device = agent.nuki_device
-                await client.subscribe(f"nuki/{device}/state")
-                await client.subscribe(f"nuki/{device}/doorsensorState")
-                await client.subscribe(f"sesami/{device}/state")
-                await client.subscribe(f"sesami/{device}/mode")
-                await client.subscribe(f"sesami/{device}/relay/openclose")
-                await client.subscribe(f"sesami/{device}/relay/openhold")
-                await client.subscribe(f"sesami/{device}/relay/opendoor")
+    try:
+        async with blueserver:
+            async for attempt in mqtt_retry_loop(logger):
+                try:
+                    async with aiomqtt.Client(
+                        config.mqtt_host,
+                        port=config.mqtt_port,
+                        username=config.mqtt_username,
+                        password=config.mqtt_password,
+                    ) as client:
+                        agent.activate(client)
+                        device = agent.nuki_device
+                        await client.subscribe(f"nuki/{device}/state")
+                        await client.subscribe(f"nuki/{device}/doorsensorState")
+                        await client.subscribe(f"sesami/{device}/state")
+                        await client.subscribe(f"sesami/{device}/mode")
+                        await client.subscribe(f"sesami/{device}/relay/openclose")
+                        await client.subscribe(f"sesami/{device}/relay/openhold")
+                        await client.subscribe(f"sesami/{device}/relay/opendoor")
 
-                async with asyncio.TaskGroup() as tg:
-                    tg.create_task(mqtt_receiver(client, agent))
-                    tg.create_task(blueserver.serve_forever())
-        except aiomqtt.MqttError:
-            logger.error("mqtt connection failed (attempt %i)", attempt)
+                        await mqtt_receiver(client, agent)
+                except aiomqtt.MqttError:
+                    logger.error("mqtt connection failed (attempt %i)", attempt)
+    finally:
+        agent.deactivate()
 
 
 def main():
