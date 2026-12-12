@@ -140,14 +140,14 @@ class ElectricDoor:
         self._logger = logger
         self._version = version
         self._loop = loop
-        self._mqtt = None
-        self._background_tasks = set()
+        self._mqtt: aiomqtt.Client | None = None
+        self._background_tasks: set[asyncio.Task] = set()
         self._strategy = strategy
         self._nuki_device = config.nuki_device
         self._nuki_state = NukiLockState.undefined
         self._nuki_doorsensor = NukiDoorsensorState.unknown
-        self._nuki_action = None
-        self._nuki_action_event = None
+        self._nuki_action: NukiLockAction | None = None
+        self._nuki_action_event: NukiLockActionEvent | None = None
         self._state = DoorState.closed
         self._state_changed = datetime.datetime.now(tz=datetime.UTC)
         self._door_opened = False

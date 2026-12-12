@@ -187,8 +187,9 @@ def services_create(logger: Logger, cpath: str, args: argparse.Namespace) -> Non
     * cpath: str, the configuration path; e.g. '/etc/nuki-sesami'
     * args: argparse.Namespace, the command line arguments
     """
+    password = args.password or os.environ.get("NUKI_SESAMI_PASSWORD")
     config_file_create(logger, cpath, args)
-    auth_file_create(logger, cpath, args.username, args.password)
+    auth_file_create(logger, cpath, args.username, password)
     clients_file_create(logger, cpath)
     systemd_service_create(logger, cpath, "nuki-sesami", args.dryrun)
     systemd_service_create(logger, cpath, "nuki-sesami-bluez", args.dryrun)
@@ -239,7 +240,13 @@ def main():
     )
     parser.add_argument("-p", "--port", help="mqtt broker port number", default=1883, type=int)
     parser.add_argument("-U", "--username", help="mqtt authentication username", default=None, type=str)
-    parser.add_argument("-P", "--password", help="mqtt authentication secret", default=None, type=str)
+    parser.add_argument(
+        "-P",
+        "--password",
+        help="mqtt authentication secret (or NUKI_SESAMI_PASSWORD env var)",
+        default=None,
+        type=str,
+    )
     parser.add_argument(
         "-m",
         "--blue-macaddr",

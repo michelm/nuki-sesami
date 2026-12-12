@@ -59,7 +59,7 @@ async def sesami_bluetooth_client(
     sock = socket.socket(socket.AF_BLUETOOTH, socket.SOCK_STREAM, socket.BTPROTO_RFCOMM)
     sock.connect((addr, channel))
     reader, writer = await asyncio.open_connection(sock=sock)
-    tasks = set()
+    tasks: set[asyncio.Task] = set()
 
     task = asyncio.create_task(send_alives(writer, logger, addr, channel))
     tasks.add(task)

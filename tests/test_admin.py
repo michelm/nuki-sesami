@@ -12,6 +12,7 @@ from nuki_sesami.admin import (
     auth_file_create,
     clients_file_create,
     config_file_create,
+    services_create,
     services_remove,
     systemd_service_create,
     systemd_service_remove,
@@ -272,3 +273,18 @@ def test_services_remove():
         dryrun=True,
     )
     mock_run.assert_any_call(["sudo", "systemctl", "daemon-reload"], logger, check=True, dryrun=True)
+
+
+def test_services_create_uses_password_env_var(tmp_path):
+    logger = logging.getLogger("test-admin")
+    args = _make_setup_args(username="sesami", password=None, dryrun=True)
+
+    with (
+        patch.dict(os.environ, {"NUKI_SESAMI_PASSWORD": "env-secret"}, clear=False),
+        patch("nuki_sesami.admin.systemd_service_create") as mock_service_create,
+    ):
+        services_create(logger, str(tmp_path), args)
+
+    auth_file = tmp_path / "auth.json"
+    assert json.loads(auth_file.read_text()) == {"username": "sesami", "password": "env-secret"}
+    assert mock_service_create.call_count == 2

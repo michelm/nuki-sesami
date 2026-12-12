@@ -28,14 +28,14 @@ def getlogger(name: str, path: str, level: int = logging.INFO) -> Logger:
     """
     logger = logging.getLogger(name)
     logger.setLevel(level)
-    handler = logging.StreamHandler(sys.stdout)
-    handler.setLevel(level)
-    handler.setFormatter(logging.Formatter("[%(levelname)s] %(message)s"))
-    logger.addHandler(handler)
-    handler = RotatingFileHandler(f"{os.path.join(path,name)}.log", maxBytes=1048576, backupCount=10)
-    handler.setLevel(level)
-    handler.setFormatter(logging.Formatter("%(asctime)s [%(levelname)s] %(message)s"))
-    logger.addHandler(handler)
+    stdout_handler = logging.StreamHandler(sys.stdout)
+    stdout_handler.setLevel(level)
+    stdout_handler.setFormatter(logging.Formatter("[%(levelname)s] %(message)s"))
+    logger.addHandler(stdout_handler)
+    file_handler = RotatingFileHandler(f"{os.path.join(path, name)}.log", maxBytes=1048576, backupCount=10)
+    file_handler.setLevel(level)
+    file_handler.setFormatter(logging.Formatter("%(asctime)s [%(levelname)s] %(message)s"))
+    logger.addHandler(file_handler)
     return logger
 
 

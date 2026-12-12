@@ -18,6 +18,7 @@ classifiers = [
   "Programming Language :: Python",
   "Programming Language :: Python :: 3.11",
   "Programming Language :: Python :: 3.12",
+  "Programming Language :: Python :: 3.13",
   "Operating System :: POSIX :: Linux",
   "License :: OSI Approved :: MIT License",
 ]
@@ -60,7 +61,7 @@ cov = [
 ]
 
 [[tool.hatch.envs.all.matrix]]
-python = ["3.11", "3.12"]
+python = ["3.11", "3.12", "3.13"]
 
 [tool.hatch.envs.types]
 dependencies = [
@@ -97,3 +98,7 @@ ignore = [
   # Allow boolean positional values in function calls, like `dict.get(... True)`
   "FBT001", "FBT002",
 ]
+
+[[tool.mypy.overrides]]
+module = ["gpiozero.*"]
+ignore_missing_imports = true

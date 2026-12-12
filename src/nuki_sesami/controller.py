@@ -14,6 +14,7 @@ import logging
 import os
 import sys
 from logging import Logger
+from typing import TYPE_CHECKING
 
 import aiomqtt
 
@@ -23,9 +24,13 @@ from nuki_sesami.logic import OpenHoldStrategy, OpenStrategy, ToggleStrategy
 from nuki_sesami.state import PushbuttonLogic
 from nuki_sesami.util import get_config_path, get_prefix, getlogger, mqtt_retry_loop
 
+if TYPE_CHECKING:
+    from nuki_sesami.logic import PushbuttonStrategy
+
 
 async def activate(logger: Logger, config: SesamiConfig, version: str) -> None:
     """Activates the electric door service."""
+    strategy: PushbuttonStrategy
     if config.pushbutton == PushbuttonLogic.open:
         strategy = OpenStrategy()
     elif config.pushbutton == PushbuttonLogic.toggle:
