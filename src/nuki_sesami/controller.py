@@ -41,21 +41,30 @@ async def activate(logger: Logger, config: SesamiConfig, version: str) -> None:
     loop = asyncio.get_running_loop()
     door = ElectricDoor(logger, config, version, strategy, loop=loop)
 
-    async for attempt in mqtt_retry_loop(logger):
-        try:
-            async with aiomqtt.Client(
-                config.mqtt_host, port=config.mqtt_port, username=config.mqtt_username, password=config.mqtt_password
-            ) as client:
-                door.activate(client)
-                device = door.nuki_device
-                await client.subscribe(f"nuki/{device}/state")
-                await client.subscribe(f"nuki/{device}/lockAction")
-                await client.subscribe(f"nuki/{device}/lockActionEvent")
-                await client.subscribe(f"nuki/{device}/doorsensorState")
-                await client.subscribe(f"sesami/{device}/request/state")
-                await mqtt_receiver(client, door)
-        except aiomqtt.MqttError:
-            logger.error("mqtt connection failed (attempt %i)", attempt)
+    try:
+        async for attempt in mqtt_retry_loop(logger):
+            try:
+                async with aiomqtt.Client(
+                    config.mqtt_host,
+                    port=config.mqtt_port,
+                    username=config.mqtt_username,
+                    password=config.mqtt_password,
+                ) as client:
+                    door.activate(client)
+                    try:
+                        device = door.nuki_device
+                        await client.subscribe(f"nuki/{device}/state")
+                        await client.subscribe(f"nuki/{device}/lockAction")
+                        await client.subscribe(f"nuki/{device}/lockActionEvent")
+                        await client.subscribe(f"nuki/{device}/doorsensorState")
+                        await client.subscribe(f"sesami/{device}/request/state")
+                        await mqtt_receiver(client, door)
+                    finally:
+                        door.clear_mqtt()
+            except aiomqtt.MqttError:
+                logger.error("mqtt connection failed (attempt %i)", attempt)
+    finally:
+        door.deactivate()
 
 
 def main():

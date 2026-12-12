@@ -238,6 +238,8 @@ def _make_door(loop: asyncio.AbstractEventLoop | None = None) -> tuple[ElectricD
     def make_relay(*_args, **_kwargs):
         relay = MagicMock()
         relay.value = 0
+        relay.on.side_effect = lambda: setattr(relay, "value", 1)
+        relay.off.side_effect = lambda: setattr(relay, "value", 0)
         relays.append(relay)
         return relay
 
@@ -407,10 +409,10 @@ def test_timed_lock_unlatched_triggers_only_when_still_unlatching():
 
 
 def test_timed_door_closed_forces_closed_after_timeout():
-    async def run_scenario(state: DoorState, gpio_openhold_set: bool, age_seconds: int) -> DoorState:
+    async def run_scenario(state: DoorState, openhold_mode: bool, age_seconds: int) -> DoorState:
         door = MagicMock()
         door.state = state
-        door.gpio_openhold_set = gpio_openhold_set
+        door.openhold_mode = openhold_mode
         door.state_changed_time = datetime.datetime.now(tz=datetime.UTC) - datetime.timedelta(seconds=age_seconds)
         sleeps = 0
 
@@ -424,10 +426,10 @@ def test_timed_door_closed_forces_closed_after_timeout():
             await timed_door_closed(door, open_time=40, close_time=10, check_interval=0)
         return door.state
 
-    assert asyncio.run(run_scenario(DoorState.opened, gpio_openhold_set=False, age_seconds=45)) == DoorState.closed
-    assert asyncio.run(run_scenario(DoorState.opened, gpio_openhold_set=False, age_seconds=5)) == DoorState.opened
-    assert asyncio.run(run_scenario(DoorState.openhold, gpio_openhold_set=False, age_seconds=15)) == DoorState.closed
-    assert asyncio.run(run_scenario(DoorState.openhold, gpio_openhold_set=True, age_seconds=15)) == DoorState.openhold
+    assert asyncio.run(run_scenario(DoorState.opened, openhold_mode=False, age_seconds=45)) == DoorState.closed
+    assert asyncio.run(run_scenario(DoorState.opened, openhold_mode=False, age_seconds=5)) == DoorState.opened
+    assert asyncio.run(run_scenario(DoorState.openhold, openhold_mode=False, age_seconds=15)) == DoorState.closed
+    assert asyncio.run(run_scenario(DoorState.openhold, openhold_mode=True, age_seconds=15)) == DoorState.openhold
 
 
 def test_run_coroutine_logs_unhandled_exception():
@@ -490,5 +492,62 @@ def test_run_coroutine_threadsafe_logs_unhandled_exception():
         await asyncio.wait_for(logged.wait(), timeout=2.0)
         door.logger.error.assert_called_once()
         assert isinstance(door.logger.error.call_args.kwargs["exc_info"], RuntimeError)
+
+    asyncio.run(run_test())
+
+
+def test_door_activate_reconnect_preserves_relays_and_reuses_timer_task():
+    async def run_test():
+        door, relays = _make_door(asyncio.get_running_loop())
+        timer_starts = 0
+        timer_cancelled = False
+
+        async def fake_timer(_door, _open_time, _close_time):
+            nonlocal timer_starts, timer_cancelled
+            timer_starts += 1
+            try:
+                await asyncio.sleep(10)
+            except asyncio.CancelledError:
+                timer_cancelled = True
+                raise
+
+        client1 = MagicMock()
+        client1.publish = AsyncMock()
+        client2 = MagicMock()
+        client2.publish = AsyncMock()
+
+        with patch("nuki_sesami.door.timed_door_closed", side_effect=fake_timer):
+            door.activate(client1)
+            await asyncio.sleep(0)
+
+            # Put door into openhold mode
+            door.state = DoorState.openhold
+            door.openhold(DoorOpenTrigger.lock_unlatched)
+            await asyncio.sleep(0)
+            assert relays["openhold"].value == 1
+            assert relays["openclose"].value == 0
+
+            # Simulate MQTT disconnect and reconnect
+            door.clear_mqtt()
+            assert door._mqtt is None
+
+            door.activate(client2)
+            await asyncio.sleep(0)
+
+            # Physical relays must not have been reset, and timer must not have duplicated
+            assert relays["openhold"].value == 1
+            assert relays["openclose"].value == 0
+            assert timer_starts == 1
+            client2.publish.assert_any_await("sesami/12345678/relay/opendoor", 0, retain=True)
+            client2.publish.assert_any_await("sesami/12345678/relay/openhold", 1, retain=True)
+            client2.publish.assert_any_await("sesami/12345678/relay/openclose", 0, retain=True)
+            client2.publish.assert_any_await("sesami/12345678/state", DoorState.openhold.value, retain=True)
+            client2.publish.assert_any_await("sesami/12345678/mode", DoorMode.openhold.value, retain=True)
+
+            door.deactivate()
+            await asyncio.sleep(0)
+
+        assert door._mqtt is None
+        assert timer_cancelled
 
     asyncio.run(run_test())

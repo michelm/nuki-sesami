@@ -88,7 +88,7 @@ async def timed_door_closed(
                 door.state = DoorState.closed
         elif door.state == DoorState.openhold:
             dt_unlatched = datetime.timedelta(seconds=close_time)
-            if dt > dt_unlatched and not door.gpio_openhold_set:
+            if dt > dt_unlatched and not door.openhold_mode:
                 door.state = DoorState.closed
 
 
@@ -144,6 +144,8 @@ class ElectricDoor:
         self._loop = loop
         self._mqtt: aiomqtt.Client | None = None
         self._background_tasks: set[asyncio.Task] = set()
+        self._door_closed_task: asyncio.Task | None = None
+        self._relays_initialized = False
         self._strategy = strategy
         self._nuki_device = config.nuki_device
         self._nuki_state = NukiLockState.undefined
@@ -171,7 +173,7 @@ class ElectricDoor:
         if exc is not None:
             self.logger.error("background task failed", exc_info=exc)
 
-    def run_coroutine(self, coroutine) -> None:
+    def run_coroutine(self, coroutine) -> asyncio.Task | None:
         """Wraps the coroutine into a task and schedules its execution
 
         The task will be added to the set of background tasks.
@@ -189,6 +191,7 @@ class ElectricDoor:
             task = asyncio.create_task(coroutine)
             self._background_tasks.add(task)
             task.add_done_callback(self._on_task_done)
+            return task
         except RuntimeError:
             if not self._loop.is_closed():
                 future = asyncio.run_coroutine_threadsafe(coroutine, self._loop)
@@ -196,28 +199,47 @@ class ElectricDoor:
             else:
                 coroutine.close()
                 self.logger.warning("dropping coroutine; event loop not active")
+            return None
 
     def activate(self, client: aiomqtt.Client) -> None:
         """Activates the electric door logic.
 
-        Initializes GPIO pins to default state, publishes initial (relay) states
+        Initializes GPIO pins to default state on first activation, ensures the
+        door-closed timer task is running, and publishes current (relay) states
         and modes on MQTT.
-        Reset latched requests, if any, to 'unlatch' the lock; this may force the
-        lock from its full lock; e.g. when (re)starting this service during night hours.
         """
         self._mqtt = client
-        self.logger.info("(relay) opendoor(0), openhold(0), openclose(1)")
-        self._opendoor.off()
-        self._openhold_mode.off()
-        self._openclose_mode.on()
-        self.run_coroutine(timed_door_closed(self, self._door_open_time, self._door_close_time))
+        if not self._relays_initialized:
+            self.logger.info("(relay) opendoor(0), openhold(0), openclose(1)")
+            self._opendoor.off()
+            self._openhold_mode.off()
+            self._openclose_mode.on()
+            self._relays_initialized = True
 
-        for name, state in [("opendoor", 0), ("openhold", 0), ("openclose", 1)]:
-            self.run_coroutine(mqtt_publish_sesami_relay_state(self._mqtt, self.nuki_device, name, self.logger, state))
+        if self._door_closed_task is None or self._door_closed_task.done():
+            self._door_closed_task = self.run_coroutine(
+                timed_door_closed(self, self._door_open_time, self._door_close_time)
+            )
 
-        self.run_coroutine(mqtt_publish_sesami_version(self._mqtt, self.nuki_device, self.logger, self.version))
-        self.run_coroutine(mqtt_publish_sesami_state(self._mqtt, self.nuki_device, self.logger, self.state))
-        self.run_coroutine(mqtt_publish_sesami_mode(self._mqtt, self.nuki_device, self.logger, self.mode))
+        for name, state in [
+            ("opendoor", self._opendoor.value),
+            ("openhold", self._openhold_mode.value),
+            ("openclose", self._openclose_mode.value),
+        ]:
+            self.run_coroutine(mqtt_publish_sesami_relay_state(client, self.nuki_device, name, self.logger, int(state)))
+
+        self.run_coroutine(mqtt_publish_sesami_version(client, self.nuki_device, self.logger, self.version))
+        self.run_coroutine(mqtt_publish_sesami_state(client, self.nuki_device, self.logger, self.state))
+        self.run_coroutine(mqtt_publish_sesami_mode(client, self.nuki_device, self.logger, self.mode))
+
+    def clear_mqtt(self) -> None:
+        self._mqtt = None
+
+    def deactivate(self) -> None:
+        self.clear_mqtt()
+        if self._door_closed_task is not None and not self._door_closed_task.done():
+            self._door_closed_task.cancel()
+        self._door_closed_task = None
 
     @property
     def logger(self) -> Logger:
@@ -273,8 +295,8 @@ class ElectricDoor:
         return DoorMode.openhold if self._state == DoorState.openhold else DoorMode.openclose
 
     @property
-    def gpio_openhold_set(self) -> bool:
-        return self._openhold_mode.value != 0
+    def openhold_mode(self) -> bool:
+        return bool(self._openhold_mode.value)
 
     def request_lock_action(self, action: NukiLockAction) -> None:
         self.logger.info("(lock) request action=%s", action.name)
