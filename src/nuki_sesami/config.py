@@ -2,7 +2,8 @@ from __future__ import annotations
 
 import json
 import os
-from pydantic import BaseModel, Field, ConfigDict, field_validator
+
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from nuki_sesami.state import PushbuttonLogic
 
@@ -13,22 +14,22 @@ class NukiConfig(BaseModel):
 
 class MqttConfig(BaseModel):
     host: str
-    port: int
+    port: int = Field(ge=1, le=65535)
     username: str | None = None
     password: str | None = None
 
 
 class BluetoothConfig(BaseModel):
     macaddr: str
-    channel: int
-    backlog: int = 10
+    channel: int = Field(ge=1, le=30)
+    backlog: int = Field(default=10, ge=1)
 
 
 class GpioConfig(BaseModel):
-    pushbutton: int
-    opendoor: int
-    openhold_mode: int = Field(alias="openhold-mode")
-    openclose_mode: int = Field(alias="openclose-mode")
+    pushbutton: int = Field(ge=0)
+    opendoor: int = Field(ge=0)
+    openhold_mode: int = Field(alias="openhold-mode", ge=0)
+    openclose_mode: int = Field(alias="openclose-mode", ge=0)
 
     model_config = ConfigDict(populate_by_name=True)
 
@@ -41,13 +42,13 @@ class SesamiConfig(BaseModel):
     pushbutton: PushbuttonLogic
 
     # The estimated time, in seconds, for the door to open and close
-    door_open_time: int = Field(default=40, alias="door-open-time")
+    door_open_time: int = Field(default=40, alias="door-open-time", gt=0)
 
     # The estimated time, in seconds, for the door to close when ending openhold mode
-    door_close_time: int = Field(default=10, alias="door-close-time")
+    door_close_time: int = Field(default=10, alias="door-close-time", gt=0)
 
     # The estimated time, in seconds, for the lock to move from locked or latched to unlatched
-    lock_unlatch_time: int = Field(default=4, alias="lock-unlatch-time")
+    lock_unlatch_time: int = Field(default=4, alias="lock-unlatch-time", gt=0)
 
     model_config = ConfigDict(populate_by_name=True)
 

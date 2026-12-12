@@ -28,6 +28,9 @@ def getlogger(name: str, path: str, level: int = logging.INFO) -> Logger:
     """
     logger = logging.getLogger(name)
     logger.setLevel(level)
+    for existing in list(logger.handlers):
+        logger.removeHandler(existing)
+        existing.close()
     stdout_handler = logging.StreamHandler(sys.stdout)
     stdout_handler.setLevel(level)
     stdout_handler.setFormatter(logging.Formatter("[%(levelname)s] %(message)s"))

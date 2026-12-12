@@ -1,15 +1,22 @@
+import copy
+
+import pytest
+from pydantic import ValidationError
+
 from nuki_sesami.config import SesamiConfig
 from nuki_sesami.state import PushbuttonLogic
 
 
-def test_sesami_config():
-    config = {
+def _base_config() -> dict:
+    return {
         "nuki": {
             "device": "12345678",
         },
         "mqtt": {
             "host": "mqtt.example.com",
             "port": 1883,
+            "username": "mqttuser",
+            "password": "mqttpass",
         },
         "bluetooth": {
             "macaddr": "11:22:33:44:55:66",
@@ -27,8 +34,9 @@ def test_sesami_config():
         "lock-unlatch-time": 4,
     }
 
-    config["mqtt"]["username"] = "mqttuser"
-    config["mqtt"]["password"] = "mqttpass"
+
+def test_sesami_config():
+    config = _base_config()
     sesami_config = SesamiConfig.model_validate(config)
 
     assert sesami_config.nuki_device == "12345678"
@@ -47,3 +55,34 @@ def test_sesami_config():
     assert sesami_config.door_open_time == 40
     assert sesami_config.door_close_time == 10
     assert sesami_config.lock_unlatch_time == 4
+
+
+@pytest.mark.parametrize(
+    ("path", "value"),
+    [
+        (("mqtt", "port"), 0),
+        (("mqtt", "port"), -1),
+        (("mqtt", "port"), 65536),
+        (("bluetooth", "channel"), 0),
+        (("bluetooth", "channel"), 31),
+        (("bluetooth", "backlog"), 0),
+        (("bluetooth", "backlog"), -5),
+        (("gpio", "pushbutton"), -1),
+        (("gpio", "opendoor"), -1),
+        (("gpio", "openhold-mode"), -1),
+        (("gpio", "openclose-mode"), -1),
+        (("door-open-time",), 0),
+        (("door-open-time",), -1),
+        (("door-close-time",), 0),
+        (("lock-unlatch-time",), 0),
+    ],
+)
+def test_sesami_config_rejects_out_of_range_values(path, value):
+    config = copy.deepcopy(_base_config())
+    target = config
+    for key in path[:-1]:
+        target = target[key]
+    target[path[-1]] = value
+
+    with pytest.raises(ValidationError):
+        SesamiConfig.model_validate(config)

@@ -6,7 +6,7 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
-from nuki_sesami.util import get_config_path, get_prefix, is_virtual_env, mqtt_payload_decode, run
+from nuki_sesami.util import get_config_path, get_prefix, getlogger, is_virtual_env, mqtt_payload_decode, run
 
 
 def test_is_virtual_env():
@@ -77,3 +77,20 @@ def test_mqtt_payload_decode_invalid():
 
     with pytest.raises(TypeError, match="unsupported MQTT payload type"):
         mqtt_payload_decode(123)
+
+
+def test_getlogger_does_not_duplicate_handlers(tmp_path):
+    name = "test-util-getlogger"
+    logger = getlogger(name, str(tmp_path), level=logging.INFO)
+    assert len(logger.handlers) == 2
+
+    try:
+        logger_again = getlogger(name, str(tmp_path), level=logging.DEBUG)
+        assert logger_again is logger
+        assert len(logger.handlers) == 2
+        assert logger.level == logging.DEBUG
+        assert all(handler.level == logging.DEBUG for handler in logger.handlers)
+    finally:
+        for handler in list(logger.handlers):
+            logger.removeHandler(handler)
+            handler.close()
