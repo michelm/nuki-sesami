@@ -265,7 +265,8 @@ export GPIOZERO_PIN_FACTORY=mock
 Run formatting/linting, type checking, and unit tests with [Hatch](https://hatch.pypa.io/):
 
 ```bash
-hatch fmt
+hatch check fmt
+hatch check code
 hatch run types:check src/nuki_sesami
 hatch run test
 ```
