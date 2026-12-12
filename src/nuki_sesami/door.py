@@ -14,6 +14,8 @@ from nuki_sesami.state import DoorMode, DoorOpenTrigger, DoorRequestState, DoorS
 from nuki_sesami.util import mqtt_payload_decode
 
 if TYPE_CHECKING:
+    import concurrent.futures
+
     from nuki_sesami.logic import PushbuttonStrategy
 
 
@@ -160,6 +162,15 @@ class ElectricDoor:
         self._pushbutton = PushButton(config.gpio_pushbutton, self, bounce_time=1.0)
         self._pushbutton.when_pressed = pushbutton_pressed
 
+    def _on_task_done(self, future: asyncio.Task | concurrent.futures.Future) -> None:
+        if isinstance(future, asyncio.Task):
+            self._background_tasks.discard(future)
+        if future.cancelled():
+            return
+        exc = future.exception()
+        if exc is not None:
+            self.logger.error("background task failed", exc_info=exc)
+
     def run_coroutine(self, coroutine) -> None:
         """Wraps the coroutine into a task and schedules its execution
 
@@ -177,10 +188,11 @@ class ElectricDoor:
             _ = asyncio.get_running_loop()
             task = asyncio.create_task(coroutine)
             self._background_tasks.add(task)
-            task.add_done_callback(self._background_tasks.discard)
+            task.add_done_callback(self._on_task_done)
         except RuntimeError:
             if not self._loop.is_closed():
-                asyncio.run_coroutine_threadsafe(coroutine, self._loop)
+                future = asyncio.run_coroutine_threadsafe(coroutine, self._loop)
+                future.add_done_callback(self._on_task_done)
             else:
                 coroutine.close()
                 self.logger.warning("dropping coroutine; event loop not active")

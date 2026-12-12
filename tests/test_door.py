@@ -428,3 +428,67 @@ def test_timed_door_closed_forces_closed_after_timeout():
     assert asyncio.run(run_scenario(DoorState.opened, gpio_openhold_set=False, age_seconds=5)) == DoorState.opened
     assert asyncio.run(run_scenario(DoorState.openhold, gpio_openhold_set=False, age_seconds=15)) == DoorState.closed
     assert asyncio.run(run_scenario(DoorState.openhold, gpio_openhold_set=True, age_seconds=15)) == DoorState.openhold
+
+
+def test_run_coroutine_logs_unhandled_exception():
+    async def run_test():
+        door, _relays = _make_door(asyncio.get_running_loop())
+
+        async def failing():
+            msg = "publish failed"
+            raise RuntimeError(msg)
+
+        door.run_coroutine(failing())
+        await asyncio.sleep(0)
+        await asyncio.sleep(0)
+
+        assert not door._background_tasks
+        door.logger.error.assert_called_once()
+        assert isinstance(door.logger.error.call_args.kwargs["exc_info"], RuntimeError)
+
+    asyncio.run(run_test())
+
+
+def test_run_coroutine_does_not_log_cancelled_task():
+    async def run_test():
+        door, _relays = _make_door(asyncio.get_running_loop())
+
+        async def pending():
+            await asyncio.sleep(10)
+
+        door.run_coroutine(pending())
+        task = next(iter(door._background_tasks))
+        task.cancel()
+        await asyncio.sleep(0)
+        await asyncio.sleep(0)
+
+        assert not door._background_tasks
+        door.logger.error.assert_not_called()
+
+    asyncio.run(run_test())
+
+
+def test_run_coroutine_threadsafe_logs_unhandled_exception():
+    async def run_test():
+        loop = asyncio.get_running_loop()
+        door, _relays = _make_door(loop)
+        logged = asyncio.Event()
+
+        def on_error(*_args, **_kwargs):
+            loop.call_soon_threadsafe(logged.set)
+
+        door.logger.error.side_effect = on_error
+
+        async def failing():
+            msg = "threadsafe failure"
+            raise RuntimeError(msg)
+
+        worker = threading.Thread(target=door.run_coroutine, args=(failing(),))
+        worker.start()
+        worker.join()
+
+        await asyncio.wait_for(logged.wait(), timeout=2.0)
+        door.logger.error.assert_called_once()
+        assert isinstance(door.logger.error.call_args.kwargs["exc_info"], RuntimeError)
+
+    asyncio.run(run_test())

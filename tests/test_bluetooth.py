@@ -316,3 +316,42 @@ def test_bluetooth_protocol_closes_connection_when_buffer_limit_exceeded():
     transport.close.assert_called_once()
     assert protocol._buffer == ""
     logger.warning.assert_called_once()
+
+
+def test_bluetooth_agent_run_coroutine_logs_unhandled_exception():
+    logger = MagicMock()
+    agent = SesamiBluetoothAgent(logger, _make_config(), "2.3.0")
+
+    async def failing():
+        msg = "mqtt publish failed"
+        raise RuntimeError(msg)
+
+    async def run_test():
+        agent.run_coroutine(failing())
+        await asyncio.sleep(0)
+        await asyncio.sleep(0)
+        assert not agent._background_tasks
+
+    asyncio.run(run_test())
+
+    logger.error.assert_called_once()
+    assert isinstance(logger.error.call_args.kwargs["exc_info"], RuntimeError)
+
+
+def test_bluetooth_agent_run_coroutine_does_not_log_cancelled_task():
+    logger = MagicMock()
+    agent = SesamiBluetoothAgent(logger, _make_config(), "2.3.0")
+
+    async def pending():
+        await asyncio.sleep(10)
+
+    async def run_test():
+        task = agent.run_coroutine(pending())
+        task.cancel()
+        await asyncio.sleep(0)
+        await asyncio.sleep(0)
+        assert not agent._background_tasks
+
+    asyncio.run(run_test())
+
+    logger.error.assert_not_called()

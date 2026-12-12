@@ -154,10 +154,18 @@ class SesamiBluetoothAgent:
         if protocol in self._protocols:
             self._protocols.remove(protocol)
 
+    def _on_task_done(self, task: asyncio.Task) -> None:
+        self._background_tasks.discard(task)
+        if task.cancelled():
+            return
+        exc = task.exception()
+        if exc is not None:
+            self._logger.error("background task failed", exc_info=exc)
+
     def run_coroutine(self, coroutine) -> asyncio.Task:
         task = asyncio.create_task(coroutine)
         self._background_tasks.add(task)
-        task.add_done_callback(self._background_tasks.discard)
+        task.add_done_callback(self._on_task_done)
         return task
 
     def get_status(self) -> dict:
