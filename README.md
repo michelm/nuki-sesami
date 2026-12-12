@@ -194,20 +194,21 @@ All relay outputs are **active-low** (matching the Waveshare RPi Relay Board) an
 
 ### MQTT topics
 
-Directions below are from the perspective of the `nuki-sesami` / `nuki-sesami-bluez` services: **Subscribe** means topics the service reads from, and **Publish** means topics the service writes to.
+Directions below are from the perspective of the `nuki-sesami` / `nuki-sesami-bluez` services: **Sub** (Subscribe) means topics the service reads from, and **Pub** (Publish) means topics the service writes to.
 
-| Direction | Topic | Payload |
-| --- | --- | --- |
-| Subscribe (`nuki-sesami`, `bluez`) | `nuki/<DEVID>/state` | Nuki lock state int (`1=locked`, `3=unlocked`, `5=unlatched`, `7=unlatching`, …) |
-| Subscribe (`nuki-sesami`, `bluez`) | `nuki/<DEVID>/doorsensorState` | Door sensor int (`2=door_closed`, `3=door_opened`, …) |
-| Subscribe (`nuki-sesami`) | `nuki/<DEVID>/lockAction` | Nuki lock action int (`1=unlock`, `2=lock`, `3=unlatch`, …) |
-| Subscribe (`nuki-sesami`) | `nuki/<DEVID>/lockActionEvent` | CSV: `action,trigger,auth_id,code_id,auto_unlock` |
-| Subscribe (`nuki-sesami`) / Publish (`bluez`) | `sesami/<DEVID>/request/state` | `0=none`, `1=close`, `2=open`, `3=openhold` |
-| Publish (`nuki-sesami`) | `nuki/<DEVID>/lockAction` | Lock action int (`retain=false`) |
-| Publish (`nuki-sesami`, retained) | `sesami/<DEVID>/state` | `0=closed`, `1=opened`, `2=openhold` |
-| Publish (`nuki-sesami`, retained) | `sesami/<DEVID>/mode` | `0=openclose`, `1=openhold` |
-| Publish (`nuki-sesami`, retained) | `sesami/<DEVID>/relay/{opendoor,openhold,openclose}` | `0` or `1` |
-| Publish (`nuki-sesami`, retained) | `sesami/<DEVID>/version` | Installed package version string |
+| Direction | Service | Topic | Payload |
+| --- | --- | --- | --- |
+| Sub | <code>nuki&#8209;sesami</code>,&nbsp;<code>nuki&#8209;sesami&#8209;bluez</code> | `nuki/<DEVID>/state` | Nuki lock state int (`1=locked`, `3=unlocked`, `5=unlatched`, `7=unlatching`, …) |
+| Sub | <code>nuki&#8209;sesami</code>,&nbsp;<code>nuki&#8209;sesami&#8209;bluez</code> | `nuki/<DEVID>/doorsensorState` | Door sensor int (`2=door_closed`, `3=door_opened`, …) |
+| Sub | <code>nuki&#8209;sesami</code> | `nuki/<DEVID>/lockAction` | Nuki lock action int (`1=unlock`, `2=lock`, `3=unlatch`, …) |
+| Sub | <code>nuki&#8209;sesami</code> | `nuki/<DEVID>/lockActionEvent` | CSV: `action,trigger,auth_id,code_id,auto_unlock` |
+| Sub | <code>nuki&#8209;sesami</code> | `sesami/<DEVID>/request/state` | `0=none`, `1=close`, `2=open`, `3=openhold` |
+| Pub | <code>nuki&#8209;sesami&#8209;bluez</code> | `sesami/<DEVID>/request/state` | `0=none`, `1=close`, `2=open`, `3=openhold` |
+| Pub | <code>nuki&#8209;sesami</code> | `nuki/<DEVID>/lockAction` | Lock action int (`retain=false`) |
+| Pub&nbsp;(retained) | <code>nuki&#8209;sesami</code> | `sesami/<DEVID>/state` | `0=closed`, `1=opened`, `2=openhold` |
+| Pub&nbsp;(retained) | <code>nuki&#8209;sesami</code> | `sesami/<DEVID>/mode` | `0=openclose`, `1=openhold` |
+| Pub&nbsp;(retained) | <code>nuki&#8209;sesami</code> | `sesami/<DEVID>/relay/{opendoor,openhold,openclose}` | `0` or `1` |
+| Pub&nbsp;(retained) | <code>nuki&#8209;sesami</code> | `sesami/<DEVID>/version` | Installed package version string |
 
 ### Bluetooth JSON-RPC 2.0 protocol
 
@@ -226,6 +227,7 @@ Directions below are from the perspective of the `nuki-sesami` / `nuki-sesami-bl
   - `1` (`close`): exit `openhold` mode and close the door
   - `2` (`open`): unlatch the lock and open the door momentarily
   - `3` (`openhold`): unlatch the lock, open the door, and hold it open
+  
 - **Keep-alive** (client → server):
   ```json
   {"jsonrpc": "2.0", "method": "alive"}
