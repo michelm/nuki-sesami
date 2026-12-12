@@ -38,14 +38,14 @@ async def send_requests(writer: asyncio.StreamWriter, logger: logging.Logger, ad
         await send_door_request(writer, DoorRequestState.openhold, addr, channel, logger)
         await asyncio.sleep(30)
         await send_door_request(writer, DoorRequestState.close, addr, channel, logger)
+        await asyncio.sleep(20)
 
 
 async def receive_status(
     reader: asyncio.StreamReader, logger: logging.Logger, addr: str, channel: int, maxrecv: int
 ) -> None:
-    n = maxrecv
     c = 0
-    while (n < 0) or (c < n):
+    while (maxrecv <= 0) or (c < maxrecv):
         data = await reader.read(1024)
         if not data:
             break
@@ -57,37 +57,51 @@ async def sesami_bluetooth_client(
     logger: logging.Logger, addr: str, channel: int, request: int, test_requests: bool, maxrecv: int
 ) -> None:
     sock = socket.socket(socket.AF_BLUETOOTH, socket.SOCK_STREAM, socket.BTPROTO_RFCOMM)
-    sock.connect((addr, channel))
-    reader, writer = await asyncio.open_connection(sock=sock)
+    try:
+        await asyncio.to_thread(sock.connect, (addr, channel))
+        reader, writer = await asyncio.open_connection(sock=sock)
+    except BaseException:
+        sock.close()
+        raise
+
     tasks: set[asyncio.Task] = set()
+    try:
+        if request:
+            await send_door_request(writer, DoorRequestState(request), addr, channel, logger)
 
-    task = asyncio.create_task(send_alives(writer, logger, addr, channel))
-    tasks.add(task)
-    task.add_done_callback(tasks.discard)
-
-    if request:
-        task = asyncio.create_task(send_door_request(writer, DoorRequestState(request), addr, channel, logger))
+        task = asyncio.create_task(send_alives(writer, logger, addr, channel))
         tasks.add(task)
         task.add_done_callback(tasks.discard)
 
-    elif test_requests:
-        task = asyncio.create_task(send_requests(writer, logger, addr, channel))
-        tasks.add(task)
-        task.add_done_callback(tasks.discard)
+        if test_requests and not request:
+            task = asyncio.create_task(send_requests(writer, logger, addr, channel))
+            tasks.add(task)
+            task.add_done_callback(tasks.discard)
 
-    await receive_status(reader, logger, addr, channel, maxrecv)
+        await receive_status(reader, logger, addr, channel, maxrecv)
+    finally:
+        for task in list(tasks):
+            task.cancel()
+        if tasks:
+            await asyncio.gather(*tasks, return_exceptions=True)
+        writer.close()
+        await writer.wait_closed()
 
 
-def getlogger(name, level: int) -> logging.Logger:
+def getlogger(name: str, level: int) -> logging.Logger:
     logger = logging.getLogger(name)
     logger.setLevel(level)
+    for existing in list(logger.handlers):
+        logger.removeHandler(existing)
+        existing.close()
     handler = logging.StreamHandler(sys.stdout)
+    handler.setLevel(level)
     handler.setFormatter(logging.Formatter("[%(levelname)s] %(message)s"))
     logger.addHandler(handler)
     return logger
 
 
-def main():
+def build_parser(version: str) -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="nuki-sesami-bluetest",
         description="bluetooth test client that mimics the behavior of a nuki-sesami smartphone app",
@@ -95,10 +109,14 @@ def main():
         formatter_class=argparse.ArgumentDefaultsHelpFormatter,
     )
     parser.add_argument(
-        "-a", "--addr", help="bluetooth mac address of the nuki-sesami device (raspberry-pi)", type=str, default=None
+        "-a",
+        "--addr",
+        help="bluetooth mac address of the nuki-sesami device (raspberry-pi)",
+        type=str,
+        required=True,
     )
     parser.add_argument(
-        "-c", "--channel", help="bluetooth channel of the nuki-sesami device (raspberry-pi)", type=int, default=None
+        "-c", "--channel", help="bluetooth channel of the nuki-sesami device (raspberry-pi)", type=int, default=4
     )
     parser.add_argument(
         "-r",
@@ -110,17 +128,17 @@ def main():
     )
     parser.add_argument("-t", "--test-requests", help="test door requests (open, openhold, close)", action="store_true")
     parser.add_argument(
-        "-m", "--maxrecv", help="maximum number of status messages to receive (-1 == infinite)", type=int, default=0
+        "-m", "--maxrecv", help="maximum number of status messages to receive (<= 0 == infinite)", type=int, default=0
     )
     parser.add_argument("-V", "--verbose", help="be verbose", action="store_true")
-    parser.add_argument("-v", "--version", help="print version and exit", action="store_true")
+    parser.add_argument("-v", "--version", help="print version and exit", action="version", version=version)
+    return parser
 
-    args = parser.parse_args()
 
+def main():
     version = importlib.metadata.version("nuki-sesami")
-    if args.version:
-        print(version)  # noqa: T201
-        sys.exit(0)
+    parser = build_parser(version)
+    args = parser.parse_args()
 
     level = logging.DEBUG if args.verbose else logging.INFO
     logger = getlogger("nuki-sesami-bluetest", level)
