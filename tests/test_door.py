@@ -1,16 +1,23 @@
 import asyncio
+import datetime
 import logging
 import threading
 from types import SimpleNamespace
-from unittest.mock import MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
 from nuki_sesami.config import SesamiConfig
-from nuki_sesami.door import ElectricDoor, mqtt_receiver, pushbutton_pressed
-from nuki_sesami.lock import NukiLockAction, NukiLockState, NukiLockTrigger
+from nuki_sesami.door import (
+    ElectricDoor,
+    mqtt_receiver,
+    pushbutton_pressed,
+    timed_door_closed,
+    timed_lock_unlatched,
+)
+from nuki_sesami.lock import NukiDoorsensorState, NukiLockAction, NukiLockState, NukiLockTrigger
 from nuki_sesami.logic import OpenHoldStrategy
-from nuki_sesami.state import PushbuttonLogic
+from nuki_sesami.state import DoorMode, DoorOpenTrigger, DoorRequestState, DoorState, PushbuttonLogic
 
 
 def _make_config() -> SesamiConfig:
@@ -221,3 +228,203 @@ def test_mqtt_receiver_ignores_malformed_payloads_and_continues():
     door.on_doorsensor_state.assert_not_called()
     door.on_door_request.assert_not_called()
     assert door.logger.warning.call_count == 10
+
+
+def _make_door(loop: asyncio.AbstractEventLoop | None = None) -> tuple[ElectricDoor, dict[str, MagicMock]]:
+    logger = MagicMock(spec=logging.Logger)
+    active_loop = loop or MagicMock(spec=asyncio.AbstractEventLoop)
+    relays: list[MagicMock] = []
+
+    def make_relay(*_args, **_kwargs):
+        relay = MagicMock()
+        relay.value = 0
+        relays.append(relay)
+        return relay
+
+    with patch("nuki_sesami.door.PushButton"), patch("nuki_sesami.door.Relay", side_effect=make_relay):
+        door = ElectricDoor(logger, _make_config(), "2.3.0", OpenHoldStrategy(), loop=active_loop)
+
+    return door, {"opendoor": relays[0], "openhold": relays[1], "openclose": relays[2]}
+
+
+def test_door_activate_initializes_relays_and_publishes_initial_state():
+    async def run_test():
+        door, relays = _make_door(asyncio.get_running_loop())
+        mqtt_client = MagicMock()
+        mqtt_client.publish = AsyncMock()
+
+        with patch("nuki_sesami.door.timed_door_closed", new=AsyncMock()) as mock_timer:
+            door.activate(mqtt_client)
+            await asyncio.sleep(0)
+
+        relays["opendoor"].off.assert_called_once()
+        relays["openhold"].off.assert_called_once()
+        relays["openclose"].on.assert_called_once()
+        mock_timer.assert_called_once_with(door, 40, 10)
+        mqtt_client.publish.assert_any_await("sesami/12345678/relay/opendoor", 0, retain=True)
+        mqtt_client.publish.assert_any_await("sesami/12345678/relay/openhold", 0, retain=True)
+        mqtt_client.publish.assert_any_await("sesami/12345678/relay/openclose", 1, retain=True)
+        mqtt_client.publish.assert_any_await("sesami/12345678/version", "2.3.0", retain=True)
+        mqtt_client.publish.assert_any_await("sesami/12345678/state", DoorState.closed.value, retain=True)
+        mqtt_client.publish.assert_any_await("sesami/12345678/mode", DoorMode.openclose.value, retain=True)
+
+    asyncio.run(run_test())
+
+
+def test_door_state_transitions_mode_and_resets_door_opened_on_close():
+    door, _relays = _make_door()
+    assert door.state == DoorState.closed
+    assert door.mode == DoorMode.openclose
+
+    door.state = DoorState.openhold
+    door._door_opened = True
+    assert door.mode == DoorMode.openhold
+
+    # No-op assignment must not reset _door_opened
+    door.state = DoorState.openhold
+    assert door._door_opened is True
+
+    door.state = DoorState.closed
+    assert door.mode == DoorMode.openclose
+    assert door._door_opened is False
+
+
+def test_door_unlatch_skips_when_already_unlatching():
+    async def run_test():
+        door, _relays = _make_door(asyncio.get_running_loop())
+        mqtt_client = MagicMock()
+        mqtt_client.publish = AsyncMock()
+        door._mqtt = mqtt_client
+
+        door.lock = NukiLockState.unlatching
+        door.unlatch()
+        await asyncio.sleep(0)
+        mqtt_client.publish.assert_not_called()
+
+        door.lock = NukiLockState.locked
+        door.unlatch()
+        await asyncio.sleep(0)
+        mqtt_client.publish.assert_awaited_once_with(
+            "nuki/12345678/lockAction", NukiLockAction.unlatch.value, retain=False
+        )
+
+    asyncio.run(run_test())
+
+
+def test_door_on_lock_state_opens_or_holds_once_per_cycle():
+    async def run_test():
+        door, relays = _make_door(asyncio.get_running_loop())
+
+        with patch("nuki_sesami.door.timed_lock_unlatched", new=AsyncMock()) as mock_timer:
+            door.on_lock_state(NukiLockState.unlatching)
+            await asyncio.sleep(0)
+            mock_timer.assert_called_once_with(door, 4)
+
+        door.state = DoorState.opened
+        door.on_lock_state(NukiLockState.unlatched)
+        relays["opendoor"].blink.assert_called_once_with(on_time=1, off_time=1, n=1, background=True)
+
+        # Duplicate unlatched event while already opened is ignored
+        door.on_lock_state(NukiLockState.unlatched)
+        relays["opendoor"].blink.assert_called_once()
+
+        # Transitioning to closed resets _door_opened, allowing openhold on next unlatch
+        door.state = DoorState.closed
+        door.state = DoorState.openhold
+        door.on_lock_state(NukiLockState.unlatched)
+        relays["openhold"].on.assert_called_once()
+        relays["openclose"].off.assert_called_once()
+
+    asyncio.run(run_test())
+
+
+def test_door_on_lock_action_stores_action():
+    door, _relays = _make_door()
+
+    door.on_lock_action(NukiLockAction.unlatch)
+
+    assert door._nuki_action == NukiLockAction.unlatch
+
+
+def test_door_on_doorsensor_state_transitions():
+    door, _relays = _make_door()
+
+    door.on_doorsensor_state(NukiDoorsensorState.door_opened)
+    assert door.state == DoorState.opened
+
+    door.on_doorsensor_state(NukiDoorsensorState.door_closed)
+    assert door.state == DoorState.closed
+
+    # Door closed sensor must not exit openhold mode
+    door.state = DoorState.openhold
+    door.on_doorsensor_state(NukiDoorsensorState.door_closed)
+    assert door.state == DoorState.openhold
+
+
+def test_door_on_door_request_transitions():
+    door, relays = _make_door()
+    door.lock = NukiLockState.unlocked
+
+    with patch.object(door, "unlatch") as mock_unlatch:
+        door.on_door_request(DoorRequestState.none)
+        assert door.state == DoorState.closed
+        mock_unlatch.assert_not_called()
+
+        door.on_door_request(DoorRequestState.close)
+        assert door.state == DoorState.closed
+
+        door.on_door_request(DoorRequestState.open)
+        assert door.state == DoorState.opened
+        mock_unlatch.assert_called_once()
+
+        door.state = DoorState.closed
+        door.on_door_request(DoorRequestState.openhold)
+        assert door.state == DoorState.openhold
+        assert mock_unlatch.call_count == 2
+
+        # Duplicate openhold or open while in openhold is ignored
+        door.on_door_request(DoorRequestState.openhold)
+        door.on_door_request(DoorRequestState.open)
+        assert door.state == DoorState.openhold
+        assert mock_unlatch.call_count == 2
+
+        door.on_door_request(DoorRequestState.close)
+        assert door.state == DoorState.opened
+        relays["openhold"].off.assert_called_once()
+        relays["openclose"].on.assert_called_once()
+
+
+def test_timed_lock_unlatched_triggers_only_when_still_unlatching():
+    door = MagicMock()
+    door.lock = NukiLockState.unlatching
+    asyncio.run(timed_lock_unlatched(door, unlatch_time=0))
+    door.on_lock_unlatched.assert_called_once_with(DoorOpenTrigger.unlatch_timeout)
+
+    door.reset_mock()
+    door.lock = NukiLockState.unlatched
+    asyncio.run(timed_lock_unlatched(door, unlatch_time=0))
+    door.on_lock_unlatched.assert_not_called()
+
+
+def test_timed_door_closed_forces_closed_after_timeout():
+    async def run_scenario(state: DoorState, gpio_openhold_set: bool, age_seconds: int) -> DoorState:
+        door = MagicMock()
+        door.state = state
+        door.gpio_openhold_set = gpio_openhold_set
+        door.state_changed_time = datetime.datetime.now(tz=datetime.UTC) - datetime.timedelta(seconds=age_seconds)
+        sleeps = 0
+
+        async def fake_sleep(_interval):
+            nonlocal sleeps
+            sleeps += 1
+            if sleeps > 1:
+                raise asyncio.CancelledError
+
+        with patch("nuki_sesami.door.asyncio.sleep", side_effect=fake_sleep), pytest.raises(asyncio.CancelledError):
+            await timed_door_closed(door, open_time=40, close_time=10, check_interval=0)
+        return door.state
+
+    assert asyncio.run(run_scenario(DoorState.opened, gpio_openhold_set=False, age_seconds=45)) == DoorState.closed
+    assert asyncio.run(run_scenario(DoorState.opened, gpio_openhold_set=False, age_seconds=5)) == DoorState.opened
+    assert asyncio.run(run_scenario(DoorState.openhold, gpio_openhold_set=False, age_seconds=15)) == DoorState.closed
+    assert asyncio.run(run_scenario(DoorState.openhold, gpio_openhold_set=True, age_seconds=15)) == DoorState.openhold
