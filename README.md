@@ -1,182 +1,273 @@
 # Nuki Sesami
 
-Open (and hold) an electric door equipped with a _Nuki 3.0 Pro_ smart lock using a pushbutton and/or a smartphone using the _Nuki Sesami_ app.
+Open (and hold) an electric door equipped with a _Nuki 3.0 Pro_ smart lock using a pushbutton and/or a smartphone with the _Nuki Sesami_ app.
 
 ## Overview
 
-An electric door somehow needs to receive trigger signals for it to be _opened_, _closed_ or _held open_. The **Nuki Sesami** package can perform this logic for you when using an _ERREKA Smart Evolution Pro_ electric door controller in combination with a _Nuki 3.0 Pro_ smart lock.
+An electric door controller needs trigger signals to be _opened_, _closed_, or _held open_. **Nuki Sesami** provides this logic for an _ERREKA Smart Evolution Pro_ electric door controller paired with a _Nuki 3.0 Pro_ smart lock.
 
-![nuki-sesami-wiring](https://raw.githubusercontent.com/michelm/nuki-sesami/master/nuki-sesami-overview.png)
+![nuki-sesami-overview](https://raw.githubusercontent.com/michelm/nuki-sesami/main/nuki-sesami-overview.png)
 
-The door will be _opened_ by the _Nuki Sesami_ service when the smart lock is _unlatched_ using the _Nuki Smartlock_ app. After a brief moment the door will close again.
-The door can also be _opened_ **and** _held open_ by pressing a pushbutton connected to the _Raspberry Pi_ board on which the _Nuki Sesami_ service is running. When pressing this pushbutton again the door will be _closed_ again.
-Finally the door can be _opened_, _held open_ or _closed_ using the [_Nuki Sesami_ Smartphone App](https://github.com/michelm/nuki-sesami-app). Communication between the _Nuki Sesami_ service and the _Nuki 3.0_ smart lock is achieved using the _mqtt_ protocol; e.g. by running a _Mosquitto_ (**mqtt**) broker on the _Raspberry Pi_ board. Communication between the _Nuki Sesami_ service and the _Nuki Sesami_ smartphone app can be achieved using the _mqtt_ protocol or using _bluetooth_.
+- **Nuki app / peripherals**: When the smart lock is _unlatched_ (e.g., via the _Nuki_ app or _Nuki Fob_), the `nuki-sesami` service triggers the door to open and close automatically.
+- **Pushbutton**: Pressing a pushbutton wired to the Raspberry Pi opens (and optionally holds open) or closes the door depending on the configured pushbutton mode.
+- **Smartphone app**: The optional [_Nuki Sesami_ Smartphone App](https://github.com/michelm/nuki-sesami-app) can open, hold open, or close the door over MQTT or Bluetooth (via `nuki-sesami-bluez`).
+
+Communication between `nuki-sesami` and the _Nuki 3.0 Pro_ smart lock uses MQTT (for example, a _Mosquitto_ broker running on the same Raspberry Pi).
 
 ## Requirements
 
-The following components are required when using this package:
-
 - [Nuki 3.0 Pro smart lock](https://nuki.io/en/smart-lock-pro/)
 - **ERREKA Smart Evolution Pro** electric door controller
-- [Raspberry Pi 3 Model B](https://www.raspberrypi.org/) with [Raspbian BullsEye|Bookworm|Trixie](https://www.raspbian.org/) installed
-- [Waveshare RPi relay board](https://www.waveshare.com/wiki/RPi_Relay_Board)
-- **mqtt** broker [mosquitto](https://mosquitto.org/), running on the same _Raspberry Pi_ board
-- Pushbutton connected to the relay board
-- Android (**v11+**) smartphone with the _Nuki Sesami_ app installed
+- [Raspberry Pi 3 Model B](https://www.raspberrypi.org/) (or newer) running [Raspberry Pi OS](https://www.raspberrypi.com/software/) **Bookworm** or **Trixie** (**Python >= 3.11**)
+- [Waveshare RPi Relay Board](https://www.waveshare.com/wiki/RPi_Relay_Board)
+- MQTT broker ([Mosquitto](https://mosquitto.org/)), typically running on the same Raspberry Pi
+- Pushbutton connected to the Raspberry Pi / relay board
+- *(Optional)* Android (**v11+**) smartphone with the [_Nuki Sesami_ app](https://github.com/michelm/nuki-sesami-app) installed
 
-## Installation and setup
+## Installation and Setup
 
-The package can be installed on the _Raspberry Pi_ board using the following commands:
+### 1. System packages and Python package
+
+Install the required OS packages and `nuki-sesami` inside a virtual environment:
 
 ```bash
 sudo apt update
-sudo apt-get install -y python3-pip python3-gpiozero bluez pi-bluetooth
-python3 -m venv --system-site-packages $HOME/nuki-sesami
-source $HOME/nuki-sesami/bin/activate
+sudo apt-get install -y python3-pip python3-venv python3-gpiozero bluez pi-bluetooth
+python3 -m venv --system-site-packages "$HOME/nuki-sesami"
+source "$HOME/nuki-sesami/bin/activate"
 pip3 install nuki-sesami
 ```
 
-In order for **nuki-sesami** to be able to communicate with the _Nuki_ smart lock, a _Mosquitto_ broker must be running and configured. The bash script below can be used to install and configure the _Mosquitto_ broker (on the same _Raspberry Pi_ board):
+### 2. Mosquitto MQTT broker
+
+Use the provided [setup-mosquitto.sh](https://github.com/michelm/nuki-sesami/blob/main/setup-mosquitto.sh) helper script to install and configure Mosquitto on the Raspberry Pi:
 
 ```bash
-#!/bin/bash
-#
-# Example script to set up a Mosquitto broker on a fresh RaspberryPi.
-#
-set -e -o pipefail
-
-PASSWORDS_FILE="/etc/mosquitto/passwords"
-CONF_FILE="/etc/mosquitto/mosquitto.conf"
-
-echo "[INFO] install packages and enable systemd service"
-sudo apt update
-sudo apt-get install -y mosquitto mosquitto-clients
-sudo systemctl enable mosquitto.service
-
-echo "[INFO] ensure mosquitto users exist in $PASSWORDS_FILE"
-for user in nuki sesami android; do
-    if ! sudo test -s "$PASSWORDS_FILE"; then
-        echo "[INFO] create passwords file and set password for user '$user'"
-        sudo mosquitto_passwd -c "$PASSWORDS_FILE" "$user"
-    elif ! sudo grep -q "^${user}:" "$PASSWORDS_FILE"; then
-        echo "[INFO] set password for user '$user'"
-        sudo mosquitto_passwd "$PASSWORDS_FILE" "$user"
-    fi
-done
-sudo chown root:mosquitto "$PASSWORDS_FILE"
-sudo chmod 0640 "$PASSWORDS_FILE"
-
-echo "[INFO] configure mosquitto; disallow anonymous access, set path to passwords file"
-sudo touch "$CONF_FILE"
-for line in \
-    "listener 1883" \
-    "allow_anonymous false" \
-    "password_file $PASSWORDS_FILE"; do
-    if ! sudo grep -qxF "$line" "$CONF_FILE"; then
-        echo "$line" | sudo tee -a "$CONF_FILE" > /dev/null
-    fi
-done
-sudo systemctl restart mosquitto.service
-
-echo "[INFO] verify if systemd service is running"
-sudo systemctl status --no-pager mosquitto.service
+./setup-mosquitto.sh
 ```
 
-Once the _Mosquitto_ broker is running, the _Nuki_ smart lock can be configured to communicate with the _Mosquitto_ **mqtt** broker using the _Nuki_ app running on your smartphone:
+The script is idempotent and performs the following steps:
 
-- Go to the settings of your smart lock, by pressing _Settings_ in the lower right of the screen
-- Press _Features & Configuration_ and select the _MQTT_ feature
-- Enable the _MQTT_ feature and enter the following settings:
-  - **Host name**: hostname of the _Raspberry Pi_ board running the _Mosquitto_ broker
-  - **User name**: nuki
-  - **Password**: _nuki-password_
+- Installs `mosquitto` and `mosquitto-clients` and enables `mosquitto.service`.
+- Creates `/etc/mosquitto/passwords` (mode `0640`, `root:mosquitto`) and prompts for passwords for the `nuki`, `sesami`, and `android` users if they do not already exist.
+- Configures `/etc/mosquitto/mosquitto.conf` with `listener 1883`, `allow_anonymous false`, and `password_file /etc/mosquitto/passwords`, then restarts and verifies `mosquitto.service`.
+
+### 3. Nuki smart lock MQTT configuration
+
+Configure the smart lock in the _Nuki_ smartphone app:
+
+- Open **Settings** > **Features & Configuration** > **MQTT**.
+- Enable **MQTT** with:
+  - **Host name**: hostname or IP address of the Raspberry Pi running Mosquitto
+  - **User name**: `nuki`
+  - **Password**: password configured for the `nuki` user
   - **Auto discovery**: on
   - **Allow locking**: on
 
-Verify the _Nuki_ smart lock is able to communicate with the _Mosquitto_ broker by using the following command on the _Raspberry Pi_ board:
+Verify MQTT connectivity from the Raspberry Pi:
 
 ```bash
-mosquitto_sub -h <mqtt-broker-hostname> -p 1883 -u sesami -P <sesami-password> -t nuki/DEVID/state
+mosquitto_sub -h <mqtt-broker-hostname> -p 1883 -u sesami -P <sesami-password> -t nuki/<DEVID>/state
 ```
 
-Where **DEVID** is the hexadecimal device ID; e.g. **3807B7EC**, of the _Nuki_ smart lock. The device ID can be found in the _Nuki_ app under _Settings_ > _Features & Configuration_ > _General_.
+Where `<DEVID>` is the hexadecimal Nuki device ID (e.g., `3807B7EC`), found in the _Nuki_ app under **Settings** > **Features & Configuration** > **General**.
 
-Next step is to configure and start the _Nuki Sesami_ systemd services, as presented in the example below:
+### 4. Configure and start Nuki Sesami services
+
+Find the Raspberry Pi's Bluetooth adapter MAC address (needed for `-m` / `NUKI_SESAMI_BLUE_MACADDR`):
 
 ```bash
-device=${NUKI_SESAMI_DEVICE:-'3807B7EC'}
-host=${NUKI_SESAMI_HOST:-'raspi-door'}
-macaddr=${NUKI_SESAMI_BLUE_MACADDR:-'B8:27:EB:B9:2A:F0'}
-channel=${NUKI_SESAMI_BLUE_CHANNEL:-4}
-backlog=${NUKI_SESAMI_BLUE_BACKLOG:-10}
-username=${NUKI_SESAMI_USERNAME:-'sesami'}
-password=${NUKI_SESAMI_PASSWORD}
-pushbutton=${NUKI_SESAMI_PUSHBUTTON:-'openhold'}
+bluetoothctl list
+```
 
-nuki-sesami-admin setup \
-    -d "$device" \
-    -H "$host" \
-    -m "$macaddr" \
-    -b "$channel" \
-    -n "$backlog" \
-    -U "$username" \
-    -P "$password" \
-    -B "$pushbutton" \
+Then either run the provided [setup-nuki-sesami.sh](https://github.com/michelm/nuki-sesami/blob/main/setup-nuki-sesami.sh) script or invoke `nuki-sesami-admin setup` directly.
+
+**Option A — Helper script ([setup-nuki-sesami.sh](https://github.com/michelm/nuki-sesami/blob/main/setup-nuki-sesami.sh)):**
+
+Set `NUKI_SESAMI_PASSWORD` (required) and any overrides via environment variables before running the script:
+
+```bash
+export NUKI_SESAMI_DEVICE='3807B7EC'
+export NUKI_SESAMI_HOST='raspi-door'
+export NUKI_SESAMI_BLUE_MACADDR='B8:27:EB:B9:2A:F0'
+export NUKI_SESAMI_USERNAME='sesami'
+export NUKI_SESAMI_PASSWORD='<sesami-password>'
+export NUKI_SESAMI_PUSHBUTTON='openhold'
+./setup-nuki-sesami.sh
+```
+
+The script creates a fresh virtual environment (`$HOME/nuki-sesami` by default, or `$HOME/nuki-sesami-<version>` when `NUKI_SESAMI_VERSION` is set), installs `nuki-sesami` from PyPI (or a local wheel via `NUKI_SESAMI_VERSION` / `NUKI_SESAMI_PKG`), runs `nuki-sesami-admin setup` passing the MQTT password via environment variable, and verifies both systemd services. Additional environment variables supported by the script: `NUKI_SESAMI_BLUE_CHANNEL`, `NUKI_SESAMI_BLUE_BACKLOG`, `NUKI_SESAMI_DOOR_OPEN_TIME`, `NUKI_SESAMI_DOOR_CLOSE_TIME`, `NUKI_SESAMI_LOCK_UNLATCH_TIME`, `NUKI_SESAMI_VENV`, `NUKI_SESAMI_VERSION`, and `NUKI_SESAMI_PKG`.
+
+**Option B — Direct `nuki-sesami-admin setup`:**
+
+```bash
+NUKI_SESAMI_PASSWORD='<sesami-password>' nuki-sesami-admin setup \
+    -d 3807B7EC \
+    -H raspi-door \
+    -m B8:27:EB:B9:2A:F0 \
+    -b 4 \
+    -n 10 \
+    -U sesami \
+    -B openhold \
     --verbose
-
-sudo systemctl restart nuki-sesami
-sudo systemctl restart nuki-sesami-bluez
 ```
 
-Next pair all smartphones using the _Nuki Sesami_ app with the _Raspberry Pi_ board running the _Nuki Sesami_ services:
+`nuki-sesami-admin setup` atomically writes `config.json`, `auth.json` (mode `0400`), and `clients.json`, installs `/etc/systemd/system/nuki-sesami.service` and `/etc/systemd/system/nuki-sesami-bluez.service`, runs `systemctl daemon-reload`, enables both units, and restarts them. Pass `--dryrun` to test without modifying systemd, or run `nuki-sesami-admin remove` to stop, disable, and remove both services.
 
-- Look up the bluetooth address and name of your smartphone
-- Ensure bluetooth is running on the _Raspberry Pi_ board:
+### 5. Pair Bluetooth smartphones *(optional)*
 
-  - `sudo systemctl status bluetooth.service`
+Pair each smartphone using the _Nuki Sesami_ app with the Raspberry Pi:
 
-- Pair the smartphone with the _Raspberry Pi_ board:
+1. Verify Bluetooth is running: `sudo systemctl status --no-pager bluetooth.service`
+2. Pair and trust the smartphone:
+   ```bash
+   sudo bluetoothctl
+   power on
+   scan on
+   # wait until the smartphone's Bluetooth address appears
+   scan off
+   pair <smartphone-bluetooth-address>
+   trust <smartphone-bluetooth-address>
+   ```
 
-  - `sudo bluetoothctl`
-  - `power on`
-  - `scan on`
-  - ensure the smartphone's bluetooth address is listed
-  - `scan off`
-  - `pair <bluetooth-address>`
-  - `trust <bluetooth-address>`
+Repeat for all smartphones that need Bluetooth access.
 
-Repeat steps above for all smartphones that need to be paired with the _Raspberry Pi_ board.
+### 6. ERREKA door controller configuration and wiring
 
-Final step is to configure the _ERREKA Smart Evolution Pro_ electric door controller to operate the electric door as per the _Nuki_ smart lock state.
-In the _BATS_ programming menu of the ERREKA door controller ensure the external switch for manually changing the operating mode is activated:
+In the _BATS_ programming menu of the _ERREKA Smart Evolution Pro_ controller, enable the external operating mode switch:
 
-- Function **FC01** == OFF, the door will be in _open/close_ mode when switch is in position **I**
-- Function **FC07** == ON, the door will be in _open and hold_ mode when switch is in position **II**
+- Function **FC01** == `OFF`: door operates in _open/close_ mode when switch is in position **I**
+- Function **FC07** == `ON`: door operates in _open and hold_ mode when switch is in position **II**
 
-Use wiring connection as depicted in the diagram below:
+Wire the relay board and pushbutton as shown below:
 
-![nuki-sesami-wiring](https://raw.githubusercontent.com/michelm/nuki-sesami/master/nuki-raspi-door-erreka.png)
+![nuki-sesami-wiring](https://raw.githubusercontent.com/michelm/nuki-sesami/main/nuki-raspi-door-erreka.png)
 
-## Door controller operation
+## Door Controller Operation
 
-Once the system has been set up as described above, the smartlock can be operated as per usual using the _Nuki_ smartphone app
-and/or other _Nuki_ peripherals; like for instance the _Nuki Fob_.
-As soon as the smartlock state changes from _unlatching_ to _unlatched_ the electric door will be opened by means
-of the relay board using a short on/off pulse on _Relay CH1_.
+Once set up, the smart lock can be operated normally using the _Nuki_ app or _Nuki_ peripherals (such as the _Nuki Fob_). When the lock transitions from `unlatching` to `unlatched`, `nuki-sesami` pulses **Relay CH1** (`opendoor`) for 1 second to open the electric door.
 
-The relay board can also be operated manually using a pushbutton. This is useful when the door needs to be opened without
-the _Nuki_ app or _Nuki_ peripherals and/or change the door operating mode.
-The pushbutton logic can be as follows:
+The pushbutton supports three configurable modes (`-B` / `--pushbutton` in `nuki-sesami-admin setup` or `"pushbutton"` in `config.json`):
 
-- **pushbutton-openhold** When pressing the pushbutton once the smartlock will be unlatched and the door will be opened
-and held open (_openhold mode_) until the pushbutton is pressed again (**default** logic).
+- **`openhold`** *(default)*: Press once to unlatch the lock, open the door, and hold it open (`openhold` mode) until pressed again to close.
+- **`open`**: Press once to unlatch the lock and open the door momentarily; it closes automatically after a few seconds.
+- **`toggle`**: Cycles between `open`, `openhold`, and `closed`.
 
-- **pushbutton-open** When pressing the pushbutton once the smartlock will be unlatched and the door will be opened. After a
-few seconds the door will automatically be closed again.
+At startup, the controller initializes the door into _open/close_ mode: **Relay CH3** (`openclose`) active and **Relay CH2** (`openhold`) inactive. In `openhold` mode, those two relays flip (**Relay CH2** active, **Relay CH3** inactive).
 
-- **pushbutton-toggle** When pressing the pushbutton once the smartlock will be unlatched and the door will be opened. If during
-the opening phase the pushbutton is pressed again, the door will be kept open (_openhold mode_) until the pushbutton is pressed again.
-Otherwise the door will be closed again after a few seconds.
+## CLI Reference and Configuration
 
-Please note that when the system starts up, the door will be in _open/close_ mode; i.e. _Relay CH3_ will be active and _Relay CH2_
-will be inactive. This is to ensure the door can be opened and closed as per usual. When the system is in _openhold_ mode the relay states will be flipped; i.e. the _Relay CH3_ will be inactive and _Relay CH2_ will be active.
+The package installs four commands:
+
+| Command | Purpose |
+| --- | --- |
+| `nuki-sesami` | Main electric door controller daemon (GPIO + MQTT) |
+| `nuki-sesami-bluez` | Bluetooth RFCOMM-to-MQTT bridge for the smartphone app |
+| `nuki-sesami-admin` | `setup` or `remove` configuration files and systemd units |
+| `nuki-sesami-bluetest` | Bluetooth test client mimicking the smartphone app |
+
+### Default GPIO pins and timers
+
+All relay outputs are **active-low** (matching the Waveshare RPi Relay Board) and use **BCM** GPIO numbering:
+
+| Setting (`config.json`) | CLI flag (`nuki-sesami-admin`) | Default | Description |
+| --- | --- | --- | --- |
+| `gpio.pushbutton` | `-1`, `--gpio-pushbutton` | `2` | Pushbutton input pin (`bounce_time=1.0` s) |
+| `gpio.opendoor` | `-2`, `--gpio-opendoor` | `26` | Relay CH1: momentary door-open pulse |
+| `gpio.openhold-mode` | `-3`, `--gpio-openhold` | `20` | Relay CH2: open-and-hold mode |
+| `gpio.openclose-mode` | `-4`, `--gpio-openclose` | `21` | Relay CH3: normal open/close mode |
+| `door-open-time` | `-O`, `--door-open-time` | `40` | Timeout (s) to reset state to `closed` in `openclose` mode |
+| `door-close-time` | `-C`, `--door-close-time` | `10` | Timeout (s) to reset state to `closed` when leaving `openhold` |
+| `lock-unlatch-time` | `-L`, `--lock-unlatch-time` | `4` | Timeout (s) to trigger door open if lock stays `unlatching` |
+
+### File locations
+
+- **Config directory** (`-c` / `--cpath`):
+  - Root (`euid == 0`): `/etc/nuki-sesami`
+  - Inside a virtual environment: `<venv>/etc/nuki-sesami`
+  - Regular user: `~/.config/nuki-sesami`
+  - Contains `config.json` (`0640`), `auth.json` (`0400`), and `clients.json` (`0640`).
+- **Systemd units**: `/etc/systemd/system/nuki-sesami.service` and `/etc/systemd/system/nuki-sesami-bluez.service`.
+- **Log files**: `<prefix>/var/log/nuki-sesami/nuki-sesami.log`, `<prefix>/var/log/nuki-sesami-bluez/nuki-sesami-bluez.log`, and `<prefix>/var/log/nuki-sesami-setup/nuki-sesami-setup.log` (rotating, 1 MB × 10 backups), plus the systemd journal.
+
+## MQTT Topics and Bluetooth Protocol
+
+### MQTT topics
+
+Directions below are from the perspective of the `nuki-sesami` / `nuki-sesami-bluez` services: **Subscribe** means topics the service reads from, and **Publish** means topics the service writes to.
+
+| Direction | Topic | Payload |
+| --- | --- | --- |
+| Subscribe (`nuki-sesami`, `bluez`) | `nuki/<DEVID>/state` | Nuki lock state int (`1=locked`, `3=unlocked`, `5=unlatched`, `7=unlatching`, …) |
+| Subscribe (`nuki-sesami`, `bluez`) | `nuki/<DEVID>/doorsensorState` | Door sensor int (`2=door_closed`, `3=door_opened`, …) |
+| Subscribe (`nuki-sesami`) | `nuki/<DEVID>/lockAction` | Nuki lock action int (`1=unlock`, `2=lock`, `3=unlatch`, …) |
+| Subscribe (`nuki-sesami`) | `nuki/<DEVID>/lockActionEvent` | CSV: `action,trigger,auth_id,code_id,auto_unlock` |
+| Subscribe (`nuki-sesami`) / Publish (`bluez`) | `sesami/<DEVID>/request/state` | `0=none`, `1=close`, `2=open`, `3=openhold` |
+| Publish (`nuki-sesami`) | `nuki/<DEVID>/lockAction` | Lock action int (`retain=false`) |
+| Publish (`nuki-sesami`, retained) | `sesami/<DEVID>/state` | `0=closed`, `1=opened`, `2=openhold` |
+| Publish (`nuki-sesami`, retained) | `sesami/<DEVID>/mode` | `0=openclose`, `1=openhold` |
+| Publish (`nuki-sesami`, retained) | `sesami/<DEVID>/relay/{opendoor,openhold,openclose}` | `0` or `1` |
+| Publish (`nuki-sesami`, retained) | `sesami/<DEVID>/version` | Installed package version string |
+
+### Bluetooth JSON-RPC 2.0 protocol
+
+`nuki-sesami-bluez` accepts newline-delimited JSON-RPC 2.0 frames over RFCOMM (default channel `4`):
+
+- **Status notification** (server → client, pushed on state change and every 3 seconds):
+  ```json
+  {"jsonrpc": "2.0", "method": "status", "params": {"nuki": {"lock": 1, "doorsensor": 2}, "door": {"state": 0, "mode": 0}, "relay": {"openclose": true, "openhold": false, "opendoor": false}, "version": "2.3.0"}}
+  ```
+- **Door request** (client → server):
+  ```json
+  {"jsonrpc": "2.0", "method": "set", "params": {"door_request_state": 2}}
+  ```
+  Allowed `door_request_state` values:
+  - `0` (`none`): no-op (ignored)
+  - `1` (`close`): exit `openhold` mode and close the door
+  - `2` (`open`): unlatch the lock and open the door momentarily
+  - `3` (`openhold`): unlatch the lock, open the door, and hold it open
+- **Keep-alive** (client → server):
+  ```json
+  {"jsonrpc": "2.0", "method": "alive"}
+  ```
+
+See [state.py](https://github.com/michelm/nuki-sesami/blob/main/src/nuki_sesami/state.py) (`DoorState`, `DoorMode`, `DoorRequestState`, `PushbuttonLogic`) and [lock.py](https://github.com/michelm/nuki-sesami/blob/main/src/nuki_sesami/lock.py) (`NukiLockState`, `NukiLockAction`, `NukiDoorsensorState`, `NukiLockTrigger`) for the full enum definitions used in status notifications and MQTT payloads.
+
+## Verification and Troubleshooting
+
+Check systemd service status and live logs:
+
+```bash
+sudo systemctl status --no-pager nuki-sesami nuki-sesami-bluez
+journalctl -u nuki-sesami -u nuki-sesami-bluez -f
+```
+
+Test Bluetooth connectivity without the smartphone app using `nuki-sesami-bluetest`:
+
+```bash
+# Stream status messages until Ctrl-C (default --channel 4, --maxrecv 0 == infinite)
+nuki-sesami-bluetest -a <pi-bluetooth-mac> --verbose
+
+# Send a single 'open' request (1=close, 2=open, 3=openhold) and print 2 status updates
+nuki-sesami-bluetest -a <pi-bluetooth-mac> -c 4 -r 2 -m 2
+```
+
+## Development and Testing
+
+To run `nuki-sesami` locally without Raspberry Pi GPIO hardware, use `gpiozero`'s mock pin factory:
+
+```bash
+export GPIOZERO_PIN_FACTORY=mock
+```
+
+Run formatting/linting, type checking, and unit tests with [Hatch](https://hatch.pypa.io/):
+
+```bash
+hatch fmt
+hatch run types:check src/nuki_sesami
+hatch run test
+```
+
+## License
+
+MIT — see [LICENSE](https://github.com/michelm/nuki-sesami/blob/main/LICENSE).
