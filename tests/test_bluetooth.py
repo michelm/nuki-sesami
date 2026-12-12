@@ -5,10 +5,10 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import aiomqtt
 import pytest
 
-from nuki_sesami.bluetooth import SesamiBluetoothAgent, activate, mqtt_receiver
+from nuki_sesami.bluetooth import SesamiBluetoothAgent, SesamiBluetoothProtocol, activate, mqtt_receiver
 from nuki_sesami.config import SesamiConfig
 from nuki_sesami.lock import NukiDoorsensorState, NukiLockState
-from nuki_sesami.state import DoorMode, DoorState, PushbuttonLogic
+from nuki_sesami.state import DoorMode, DoorRequestState, DoorState, PushbuttonLogic
 
 
 def _make_config() -> SesamiConfig:
@@ -238,3 +238,81 @@ def test_bluetooth_agent_activate_reuses_single_status_task():
             assert first_task.cancelled()
 
     asyncio.run(run_test())
+
+
+def test_bluetooth_protocol_ignores_invalid_json_and_non_object_requests():
+    logger = MagicMock()
+    agent = SesamiBluetoothAgent(logger, _make_config(), "2.3.0")
+    protocol = SesamiBluetoothProtocol(agent)
+
+    invalid_requests = [
+        "{not-json",
+        "123",
+        "[]",
+        "null",
+        '"hello"',
+        '{"method": "set"}',
+        '{"method": "set", "params": null}',
+        '{"method": "set", "params": ["door_request_state"]}',
+        '{"method": "set", "params": {"door_request_state": 99}}',
+        '{"method": "set", "params": {"door_request_state": "open"}}',
+        '{"method": "set", "params": {"door_request_state": true}}',
+    ]
+
+    with patch.object(agent, "run_coroutine") as mock_run:
+        for req in invalid_requests:
+            protocol.process_request(req)
+        protocol.process_request('{"jsonrpc": "2.0", "method": "alive"}')
+
+    mock_run.assert_not_called()
+    assert logger.warning.call_count == len(invalid_requests)
+
+
+def test_bluetooth_protocol_ignores_set_request_when_mqtt_not_connected():
+    logger = MagicMock()
+    agent = SesamiBluetoothAgent(logger, _make_config(), "2.3.0")
+    protocol = SesamiBluetoothProtocol(agent)
+
+    with patch.object(agent, "run_coroutine") as mock_run:
+        protocol.process_request('{"jsonrpc": "2.0", "method": "set", "params": {"door_request_state": 2}}')
+
+    mock_run.assert_not_called()
+    logger.warning.assert_called_once()
+
+
+def test_bluetooth_protocol_publishes_valid_set_request():
+    logger = MagicMock()
+    agent = SesamiBluetoothAgent(logger, _make_config(), "2.3.0")
+    protocol = SesamiBluetoothProtocol(agent)
+
+    async def run_test():
+        mqtt_client = MagicMock()
+        mqtt_client.publish = AsyncMock()
+        with patch("nuki_sesami.bluetooth.bluetooth_publish_sesami_status", new=AsyncMock()):
+            agent.activate(mqtt_client)
+            protocol.data_received(b'{"jsonrpc": "2.0", "method": "set", ')
+            protocol.data_received(b'"params": {"door_request_state": 2}}\n')
+            await asyncio.sleep(0)
+            agent.deactivate()
+        mqtt_client.publish.assert_awaited_once_with("sesami/12345678/request/state", DoorRequestState.open.value)
+
+    asyncio.run(run_test())
+
+
+def test_bluetooth_protocol_closes_connection_when_buffer_limit_exceeded():
+    logger = MagicMock()
+    agent = SesamiBluetoothAgent(logger, _make_config(), "2.3.0")
+    protocol = SesamiBluetoothProtocol(agent)
+    transport = MagicMock()
+    transport.is_closing.return_value = False
+    transport.get_extra_info.return_value = ("AA:BB:CC:DD:EE:FF", 4)
+    protocol.connection_made(transport)
+
+    chunk = b"x" * (SesamiBluetoothProtocol.MAX_BUFFER_SIZE // 2 + 1)
+    protocol.data_received(chunk)
+    transport.close.assert_not_called()
+
+    protocol.data_received(chunk)
+    transport.close.assert_called_once()
+    assert protocol._buffer == ""
+    logger.warning.assert_called_once()

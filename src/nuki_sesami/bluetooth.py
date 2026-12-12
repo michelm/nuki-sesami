@@ -30,8 +30,33 @@ async def bluetooth_publish_sesami_status(agent, interval: int = 3) -> None:
         agent.publish_status()
 
 
+def _parse_door_request(request: str) -> DoorRequestState | None:
+    """Parses a JSON-RPC request line into a DoorRequestState, or None if not a 'set' request."""
+    req = json.loads(request)
+    if not isinstance(req, dict):
+        msg = f"expected JSON object, got {type(req).__name__}"
+        raise TypeError(msg)
+
+    if req.get("method") != "set":
+        return None
+
+    params = req.get("params")
+    if not isinstance(params, dict) or "door_request_state" not in params:
+        msg = "missing or invalid 'params.door_request_state'"
+        raise ValueError(msg)
+
+    raw_state = params["door_request_state"]
+    if isinstance(raw_state, bool):
+        msg = f"invalid door_request_state: {raw_state!r}"
+        raise TypeError(msg)
+
+    return DoorRequestState(raw_state)
+
+
 class SesamiBluetoothProtocol(asyncio.Protocol):
     """Handles an individual bluetooth connection with buffering."""
+
+    MAX_BUFFER_SIZE = 4096
 
     def __init__(self, agent: SesamiBluetoothAgent):
         self._agent = agent
@@ -50,6 +75,16 @@ class SesamiBluetoothProtocol(asyncio.Protocol):
         self._agent.remove_protocol(self)
 
     def data_received(self, data: bytes) -> None:
+        if len(self._buffer) + len(data) > self.MAX_BUFFER_SIZE:
+            self._agent.logger.warning(
+                "[bluez] buffer limit exceeded (%i bytes); closing connection",
+                len(self._buffer) + len(data),
+            )
+            self._buffer = ""
+            if self._transport is not None and not self._transport.is_closing():
+                self._transport.close()
+            return
+
         try:
             self._buffer += data.decode()
         except UnicodeDecodeError:
@@ -65,12 +100,21 @@ class SesamiBluetoothProtocol(asyncio.Protocol):
 
     def process_request(self, request: str) -> None:
         try:
-            req = json.loads(request)
-            if req.get("method") == "set" and "door_request_state" in req.get("params", {}):
-                state = DoorRequestState(req["params"]["door_request_state"])
-                self._agent.run_coroutine(mqtt_publish_sesami_request_state(self._agent.mqtt, self._agent, state))
-        except (json.JSONDecodeError, ValueError, TypeError):
-            self._agent.logger.exception("[bluez] failed to process request(%s)", request)
+            state = _parse_door_request(request)
+        except (ValueError, TypeError) as err:
+            self._agent.logger.warning("[bluez] ignoring invalid request(%s): %s", request, err)
+            return
+
+        if state is None:
+            return
+
+        try:
+            mqtt_client = self._agent.mqtt
+        except RuntimeError:
+            self._agent.logger.warning("[bluez] ignoring request(%s); mqtt not connected", state.name)
+            return
+
+        self._agent.run_coroutine(mqtt_publish_sesami_request_state(mqtt_client, self._agent, state))
 
     def send_status(self) -> None:
         if not self._transport or self._transport.is_closing():
@@ -142,7 +186,11 @@ class SesamiBluetoothAgent:
         if self._status_task is None or self._status_task.done():
             self._status_task = self.run_coroutine(bluetooth_publish_sesami_status(self))
 
+    def clear_mqtt(self) -> None:
+        self._mqtt = None
+
     def deactivate(self) -> None:
+        self.clear_mqtt()
         if self._status_task is not None and not self._status_task.done():
             self._status_task.cancel()
         self._status_task = None
@@ -279,16 +327,19 @@ async def activate(logger: Logger, config: SesamiConfig, version: str) -> None:
                         password=config.mqtt_password,
                     ) as client:
                         agent.activate(client)
-                        device = agent.nuki_device
-                        await client.subscribe(f"nuki/{device}/state")
-                        await client.subscribe(f"nuki/{device}/doorsensorState")
-                        await client.subscribe(f"sesami/{device}/state")
-                        await client.subscribe(f"sesami/{device}/mode")
-                        await client.subscribe(f"sesami/{device}/relay/openclose")
-                        await client.subscribe(f"sesami/{device}/relay/openhold")
-                        await client.subscribe(f"sesami/{device}/relay/opendoor")
+                        try:
+                            device = agent.nuki_device
+                            await client.subscribe(f"nuki/{device}/state")
+                            await client.subscribe(f"nuki/{device}/doorsensorState")
+                            await client.subscribe(f"sesami/{device}/state")
+                            await client.subscribe(f"sesami/{device}/mode")
+                            await client.subscribe(f"sesami/{device}/relay/openclose")
+                            await client.subscribe(f"sesami/{device}/relay/openhold")
+                            await client.subscribe(f"sesami/{device}/relay/opendoor")
 
-                        await mqtt_receiver(client, agent)
+                            await mqtt_receiver(client, agent)
+                        finally:
+                            agent.clear_mqtt()
                 except aiomqtt.MqttError:
                     logger.error("mqtt connection failed (attempt %i)", attempt)
     finally:
