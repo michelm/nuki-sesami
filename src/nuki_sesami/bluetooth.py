@@ -210,7 +210,8 @@ class SesamiBluetoothAgent:
     @property
     def mqtt(self) -> aiomqtt.Client:
         if self._mqtt is None:
-            raise RuntimeError("MQTT client not initialized")
+            err_msg = "MQTT client not initialized"
+            raise RuntimeError(err_msg)
         return self._mqtt
 
     @property

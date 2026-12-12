@@ -97,7 +97,12 @@ line-length = 120
 ignore = [
   # Allow boolean positional values in function calls, like `dict.get(... True)`
   "FBT001", "FBT002",
+  # Keep single-line error logs for expected transient failures (e.g. MQTT reconnect retries)
+  "TRY400",
 ]
+
+[tool.ruff.lint.extend-per-file-ignores]
+"tests/**/*" = ["SLF001"]
 
 [[tool.mypy.overrides]]
 module = ["gpiozero.*"]

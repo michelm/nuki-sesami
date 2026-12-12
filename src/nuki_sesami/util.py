@@ -89,7 +89,7 @@ def get_config_path() -> str:
     return os.path.join(os.path.expanduser("~"), ".config", "nuki-sesami")
 
 
-def mqtt_payload_decode(payload: bytes | bytearray | str | int | float | None) -> str:
+def mqtt_payload_decode(payload: bytes | bytearray | str | float | None) -> str:
     """Decodes an MQTT message payload to a UTF-8 string."""
     if isinstance(payload, bytes | bytearray):
         return payload.decode()

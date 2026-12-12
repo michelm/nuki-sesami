@@ -59,7 +59,8 @@ class SesamiConfig(BaseModel):
             try:
                 return PushbuttonLogic[v]
             except KeyError:
-                raise ValueError(f"Invalid pushbutton logic: {v}") from None
+                err_msg = f"Invalid pushbutton logic: {v}"
+                raise ValueError(err_msg) from None
         return PushbuttonLogic(v)
 
     @property

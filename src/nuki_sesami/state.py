@@ -67,7 +67,7 @@ class DoorRequestState(IntEnum):
     """No request"""
     close = 1
     """Request to close the door"""
-    open = 2  # noqa: A003
+    open = 2
     """Request to open the door"""
     openhold = 3
     """Request to open the door and hold it open"""
@@ -87,7 +87,7 @@ class PushbuttonLogic(IntEnum):
     openhold = 0
     """Press once to open the door and hold it open, press again to
     close the door."""
-    open = 1  # noqa: A003
+    open = 1
     """Press once to open the door, the door will close automatically
     after a short time."""
     toggle = 2

@@ -2,21 +2,24 @@ from __future__ import annotations
 
 import asyncio
 import datetime
-from logging import Logger
 from typing import TYPE_CHECKING
 
-import aiomqtt
 from gpiozero import Button, DigitalOutputDevice
 
-from nuki_sesami.config import SesamiConfig
 from nuki_sesami.lock import NukiDoorsensorState, NukiLockAction, NukiLockActionEvent, NukiLockState, NukiLockTrigger
 from nuki_sesami.state import DoorMode, DoorOpenTrigger, DoorRequestState, DoorState
 from nuki_sesami.util import mqtt_payload_decode
 
 if TYPE_CHECKING:
     import concurrent.futures
+    from logging import Logger
 
+    import aiomqtt
+
+    from nuki_sesami.config import SesamiConfig
     from nuki_sesami.logic import PushbuttonStrategy
+
+LOCK_ACTION_EVENT_MIN_FIELDS = 5
 
 
 async def mqtt_publish_nuki_lock_action(
@@ -189,9 +192,6 @@ class ElectricDoor:
         try:
             _ = asyncio.get_running_loop()
             task = asyncio.create_task(coroutine)
-            self._background_tasks.add(task)
-            task.add_done_callback(self._on_task_done)
-            return task
         except RuntimeError:
             if not self._loop.is_closed():
                 future = asyncio.run_coroutine_threadsafe(coroutine, self._loop)
@@ -200,6 +200,10 @@ class ElectricDoor:
                 coroutine.close()
                 self.logger.warning("dropping coroutine; event loop not active")
             return None
+        else:
+            self._background_tasks.add(task)
+            task.add_done_callback(self._on_task_done)
+            return task
 
     def activate(self, client: aiomqtt.Client) -> None:
         """Activates the electric door logic.
@@ -331,7 +335,7 @@ class ElectricDoor:
     def close(self) -> None:
         self.logger.info("(close) state=%s, lock=%s", self.state.name, self.lock.name)
         if self.lock in [NukiLockState.locked, NukiLockState.locking]:
-            self.unlatch() # was unlock in original, but unlatch is used for opening.
+            self.unlatch()  # was unlock in original, but unlatch is used for opening.
         self.logger.info("(relay) openhold(0), openclose(1)")
         self._openhold_mode.off()
         self._openclose_mode.on()
@@ -368,7 +372,11 @@ class ElectricDoor:
     ) -> None:
         self.logger.info(
             "(lock_action_event) action=%s, trigger=%s, auth-id=%i, code-id=%i, auto-unlock=%i",
-            action.name, trigger.name, auth_id, code_id, auto_unlock,
+            action.name,
+            trigger.name,
+            auth_id,
+            code_id,
+            auto_unlock,
         )
         self._nuki_action_event = NukiLockActionEvent(action, trigger, auth_id, code_id, auto_unlock)
 
@@ -434,8 +442,8 @@ def _apply_mqtt_message(door: ElectricDoor, device: str, topic: str, payload: st
         door.on_lock_action(NukiLockAction(int(payload)))
     elif topic == f"nuki/{device}/lockActionEvent":
         ev = [int(e) for e in payload.split(",")]
-        if len(ev) < 5:
-            err_msg = f"expected at least 5 fields, got {len(ev)}"
+        if len(ev) < LOCK_ACTION_EVENT_MIN_FIELDS:
+            err_msg = f"expected at least {LOCK_ACTION_EVENT_MIN_FIELDS} fields, got {len(ev)}"
             raise ValueError(err_msg)
         action = NukiLockAction(ev[0])
         trigger = NukiLockTrigger(ev[1])

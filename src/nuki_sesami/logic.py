@@ -15,7 +15,6 @@ class PushbuttonStrategy(ABC):
     @abstractmethod
     def on_pushbutton_pressed(self, door: ElectricDoor) -> None:
         """Called when the pushbutton is pressed."""
-        pass
 
 
 class OpenHoldStrategy(PushbuttonStrategy):
