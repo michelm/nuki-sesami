@@ -14,16 +14,20 @@ from nuki_sesami.error import SesamiArgError
 from nuki_sesami.state import PushbuttonLogic
 from nuki_sesami.util import get_config_path, get_prefix, getlogger, run
 
+SYSTEMD_UNIT_DIR = "/etc/systemd/system"
+LEGACY_SYSTEMD_UNIT_DIR = "/lib/systemd/system"
+
 SYSTEMD_TEMPLATE = """[Unit]
-Description=%s
-After=network.target
-Wants=network.target
+Description={description}
+After={after}
+Wants={wants}
+StartLimitIntervalSec=0
 
 [Service]
 Type=simple
 Restart=always
 RestartSec=1
-ExecStart=%s -c %s
+ExecStart={prog} -c {cpath}
 StandardError=journal
 StandardOutput=journal
 StandardInput=null
@@ -32,10 +36,23 @@ StandardInput=null
 WantedBy=multi-user.target
 """
 
-SYSTEMD_DESCRIPTION = {
-    "nuki-sesami": "Electric door controller using a Nuki 3.0 pro smart lock",
-    "nuki-sesami-bluez": "Receives commands from Smartphones and forwards them to nuki-sesami",
+SYSTEMD_UNITS = {
+    "nuki-sesami": {
+        "description": "Electric door controller using a Nuki 3.0 pro smart lock",
+        "after": "network.target mosquitto.service",
+        "wants": "network.target",
+    },
+    "nuki-sesami-bluez": {
+        "description": "Receives commands from Smartphones and forwards them to nuki-sesami",
+        "after": "network.target mosquitto.service bluetooth.target",
+        "wants": "network.target bluetooth.target",
+    },
 }
+
+
+def _systemd_quote(value: str) -> str:
+    escaped = value.replace("\\", "\\\\").replace('"', '\\"')
+    return f'"{escaped}"'
 
 
 def _write_json_atomic(cpath: str, filename: str, data: object, mode: int) -> str:
@@ -156,15 +173,23 @@ def systemd_service_create(logger: Logger, cpath: str, name: str, dryrun: bool) 
         logger.error("failed to detect '%s' binary", name)
         sys.exit(1)
 
-    dst = f"/lib/systemd/system/{name}.service"
+    dst = f"{SYSTEMD_UNIT_DIR}/{name}.service"
     systemctl = ["systemctl"] if os.geteuid() == 0 else ["sudo", "systemctl"]
+    unit = SYSTEMD_UNITS[name]
 
     try:
         if dryrun:
             logger.info("dryrun create '%s'", dst)
         else:
+            content = SYSTEMD_TEMPLATE.format(
+                description=unit["description"],
+                after=unit["after"],
+                wants=unit["wants"],
+                prog=_systemd_quote(prog),
+                cpath=_systemd_quote(cpath),
+            )
             with tempfile.NamedTemporaryFile(mode="w", prefix=f"{name}.", suffix=".service") as f:
-                f.write(SYSTEMD_TEMPLATE % (SYSTEMD_DESCRIPTION[name], prog, cpath))
+                f.write(content)
                 f.flush()
                 cmd = ["install"] if os.geteuid() == 0 else ["sudo", "install"]
                 run([*cmd, "-v", "-m", "0644", f.name, dst], logger, check=True, dryrun=dryrun)
@@ -172,7 +197,7 @@ def systemd_service_create(logger: Logger, cpath: str, name: str, dryrun: bool) 
 
         run([*systemctl, "daemon-reload"], logger, check=True, dryrun=dryrun)
         run([*systemctl, "enable", name], logger, check=True, dryrun=dryrun)
-        run([*systemctl, "start", name], logger, check=True, dryrun=dryrun)
+        run([*systemctl, "restart", name], logger, check=True, dryrun=dryrun)
         logger.info("done")
     except subprocess.CalledProcessError:
         logger.exception("failed to install %s systemd service", name)
@@ -199,9 +224,13 @@ def systemd_service_remove(logger: Logger, systemctl: list[str], name: str, dryr
     """Removes a systemd service."""
     run([*systemctl, "stop", name], logger, check=False, dryrun=dryrun)
     run([*systemctl, "disable", name], logger, check=False, dryrun=dryrun)
-    fname = f"/lib/systemd/system/{name}.service"
     cmd = ["rm"] if os.geteuid() == 0 else ["sudo", "rm"]
-    run([*cmd, "-vf", fname], logger, check=False, dryrun=dryrun)
+    run(
+        [*cmd, "-vf", f"{SYSTEMD_UNIT_DIR}/{name}.service", f"{LEGACY_SYSTEMD_UNIT_DIR}/{name}.service"],
+        logger,
+        check=False,
+        dryrun=dryrun,
+    )
 
 
 def services_remove(logger: Logger, dryrun: bool) -> None:

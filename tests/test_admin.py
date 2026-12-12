@@ -185,21 +185,44 @@ def test_systemd_service_create_creates_and_installs():
     ):
         systemd_service_create(logger, "/etc/nuki-sesami", "nuki-sesami", dryrun=False)
 
-    assert "ExecStart=/usr/local/bin/nuki-sesami -c /etc/nuki-sesami" in captured["content"]
+    assert 'ExecStart="/usr/local/bin/nuki-sesami" -c "/etc/nuki-sesami"' in captured["content"]
+    assert "After=network.target mosquitto.service\n" in captured["content"]
+    assert "Wants=network.target\n" in captured["content"]
+    assert "StartLimitIntervalSec=0\n" in captured["content"]
     assert not os.path.exists(captured["tmp_path"])
 
     install_cmd = ["install"] if os.geteuid() == 0 else ["sudo", "install"]
     systemctl = ["systemctl"] if os.geteuid() == 0 else ["sudo", "systemctl"]
     assert mock_run.call_count == 4
     mock_run.assert_any_call(
-        [*install_cmd, "-v", "-m", "0644", captured["tmp_path"], "/lib/systemd/system/nuki-sesami.service"],
+        [*install_cmd, "-v", "-m", "0644", captured["tmp_path"], "/etc/systemd/system/nuki-sesami.service"],
         logger,
         check=True,
         dryrun=False,
     )
     mock_run.assert_any_call([*systemctl, "daemon-reload"], logger, check=True, dryrun=False)
     mock_run.assert_any_call([*systemctl, "enable", "nuki-sesami"], logger, check=True, dryrun=False)
-    mock_run.assert_any_call([*systemctl, "start", "nuki-sesami"], logger, check=True, dryrun=False)
+    mock_run.assert_any_call([*systemctl, "restart", "nuki-sesami"], logger, check=True, dryrun=False)
+
+
+def test_systemd_service_create_bluez_orders_after_bluetooth_and_quotes_spaces():
+    logger = logging.getLogger("test-admin")
+    captured: dict[str, str] = {}
+
+    def fake_run(cmd, *_args, **_kwargs):
+        if "install" in cmd:
+            with open(cmd[-2]) as f:
+                captured["content"] = f.read()
+
+    with (
+        patch("shutil.which", return_value="/opt/my venv/bin/nuki-sesami-bluez"),
+        patch("nuki_sesami.admin.run", side_effect=fake_run),
+    ):
+        systemd_service_create(logger, "/opt/my config/nuki-sesami", "nuki-sesami-bluez", dryrun=False)
+
+    assert "After=network.target mosquitto.service bluetooth.target\n" in captured["content"]
+    assert "Wants=network.target bluetooth.target\n" in captured["content"]
+    assert 'ExecStart="/opt/my venv/bin/nuki-sesami-bluez" -c "/opt/my config/nuki-sesami"' in captured["content"]
 
 
 def test_systemd_service_create_install_error_exits():
@@ -231,7 +254,13 @@ def test_systemd_service_remove_as_non_root():
     mock_run.assert_any_call(["sudo", "systemctl", "stop", "nuki-sesami"], logger, check=False, dryrun=False)
     mock_run.assert_any_call(["sudo", "systemctl", "disable", "nuki-sesami"], logger, check=False, dryrun=False)
     mock_run.assert_any_call(
-        ["sudo", "rm", "-vf", "/lib/systemd/system/nuki-sesami.service"],
+        [
+            "sudo",
+            "rm",
+            "-vf",
+            "/etc/systemd/system/nuki-sesami.service",
+            "/lib/systemd/system/nuki-sesami.service",
+        ],
         logger,
         check=False,
         dryrun=False,
@@ -247,7 +276,12 @@ def test_systemd_service_remove_as_root_dryrun():
     mock_run.assert_any_call(["systemctl", "stop", "nuki-sesami-bluez"], logger, check=False, dryrun=True)
     mock_run.assert_any_call(["systemctl", "disable", "nuki-sesami-bluez"], logger, check=False, dryrun=True)
     mock_run.assert_any_call(
-        ["rm", "-vf", "/lib/systemd/system/nuki-sesami-bluez.service"],
+        [
+            "rm",
+            "-vf",
+            "/etc/systemd/system/nuki-sesami-bluez.service",
+            "/lib/systemd/system/nuki-sesami-bluez.service",
+        ],
         logger,
         check=False,
         dryrun=True,
@@ -261,13 +295,25 @@ def test_services_remove():
 
     assert mock_run.call_count == 7
     mock_run.assert_any_call(
-        ["sudo", "rm", "-vf", "/lib/systemd/system/nuki-sesami.service"],
+        [
+            "sudo",
+            "rm",
+            "-vf",
+            "/etc/systemd/system/nuki-sesami.service",
+            "/lib/systemd/system/nuki-sesami.service",
+        ],
         logger,
         check=False,
         dryrun=True,
     )
     mock_run.assert_any_call(
-        ["sudo", "rm", "-vf", "/lib/systemd/system/nuki-sesami-bluez.service"],
+        [
+            "sudo",
+            "rm",
+            "-vf",
+            "/etc/systemd/system/nuki-sesami-bluez.service",
+            "/lib/systemd/system/nuki-sesami-bluez.service",
+        ],
         logger,
         check=False,
         dryrun=True,
