@@ -38,6 +38,12 @@ source "$HOME/nuki-sesami/bin/activate"
 pip3 install nuki-sesami
 ```
 
+To also install the optional web interface (`nuki-sesami-web`), install with the `web` extra instead:
+
+```bash
+pip3 install "nuki-sesami[web]"
+```
+
 ### 2. Mosquitto MQTT broker
 
 Use the provided [setup-mosquitto.sh](https://github.com/michelm/nuki-sesami/blob/main/setup-mosquitto.sh) helper script to install and configure Mosquitto on the Raspberry Pi:
@@ -112,7 +118,27 @@ NUKI_SESAMI_PASSWORD='<sesami-password>' nuki-sesami-admin setup \
     --verbose
 ```
 
-`nuki-sesami-admin setup` atomically writes `config.json`, `auth.json` (mode `0400`), and `clients.json`, installs `/etc/systemd/system/nuki-sesami.service` and `/etc/systemd/system/nuki-sesami-bluez.service`, runs `systemctl daemon-reload`, enables both units, and restarts them. Pass `--dryrun` to test without modifying systemd, or run `nuki-sesami-admin remove` to stop, disable, and remove both services.
+To also install and enable the optional web interface (`nuki-sesami-web`, requires `pip3 install "nuki-sesami[web]"`), add `--web` and web UI credentials:
+
+```bash
+NUKI_SESAMI_PASSWORD='<sesami-password>' \
+NUKI_SESAMI_WEB_PASSWORD='<web-password>' \
+nuki-sesami-admin setup \
+    -d 3807B7EC \
+    -H raspi-door \
+    -m B8:27:EB:B9:2A:F0 \
+    -b 4 \
+    -n 10 \
+    -U sesami \
+    -B openhold \
+    --web \
+    --web-host 127.0.0.1 \
+    --web-port 8080 \
+    --web-username admin \
+    --verbose
+```
+
+`nuki-sesami-admin setup` atomically writes `config.json`, `auth.json` (mode `0400`), and `clients.json`, installs `/etc/systemd/system/nuki-sesami.service` and `/etc/systemd/system/nuki-sesami-bluez.service`, runs `systemctl daemon-reload`, enables the units, and restarts them. When `--web` is passed, it also writes `web-auth.json` (mode `0400`, salted `scrypt` hash) and installs `/etc/systemd/system/nuki-sesami-web.service` (binding to `127.0.0.1:8080` by default for use behind a TLS reverse proxy or VPN). Pass `--dryrun` to test without modifying systemd, or run `nuki-sesami-admin remove` to stop, disable, and remove all installed services.
 
 ### 5. Pair Bluetooth smartphones *(optional)*
 
@@ -157,12 +183,13 @@ At startup, the controller initializes the door into _open/close_ mode: **Relay 
 
 ## CLI Reference and Configuration
 
-The package installs four commands:
+The package installs following commands:
 
 | Command | Purpose |
 | --- | --- |
 | `nuki-sesami` | Main electric door controller daemon (GPIO + MQTT) |
 | `nuki-sesami-bluez` | Bluetooth RFCOMM-to-MQTT bridge for the smartphone app |
+| `nuki-sesami-web` | *(Optional)* Web UI (HTTP + SSE-to-MQTT) for door control and live status |
 | `nuki-sesami-admin` | `setup` or `remove` configuration files and systemd units |
 | `nuki-sesami-bluetest` | Bluetooth test client mimicking the smartphone app |
 
@@ -186,9 +213,20 @@ All relay outputs are **active-low** (matching the Waveshare RPi Relay Board) an
   - Root (`euid == 0`): `/etc/nuki-sesami`
   - Inside a virtual environment: `<venv>/etc/nuki-sesami`
   - Regular user: `~/.config/nuki-sesami`
-  - Contains `config.json` (`0640`), `auth.json` (`0400`), and `clients.json` (`0640`).
-- **Systemd units**: `/etc/systemd/system/nuki-sesami.service` and `/etc/systemd/system/nuki-sesami-bluez.service`.
-- **Log files**: `<prefix>/var/log/nuki-sesami/nuki-sesami.log`, `<prefix>/var/log/nuki-sesami-bluez/nuki-sesami-bluez.log`, and `<prefix>/var/log/nuki-sesami-setup/nuki-sesami-setup.log` (rotating, 1 MB × 10 backups), plus the systemd journal.
+  - Contains `config.json` (`0640`), `auth.json` (`0400`), `clients.json` (`0640`), and optionally `web-auth.json` (`0400`).
+- **Systemd units**: `/etc/systemd/system/nuki-sesami.service`, `/etc/systemd/system/nuki-sesami-bluez.service`, and optionally `/etc/systemd/system/nuki-sesami-web.service`.
+- **Log files**: `<prefix>/var/log/nuki-sesami/nuki-sesami.log`, `<prefix>/var/log/nuki-sesami-bluez/nuki-sesami-bluez.log`, `<prefix>/var/log/nuki-sesami-web/nuki-sesami-web.log`, and `<prefix>/var/log/nuki-sesami-setup/nuki-sesami-setup.log` (rotating, 1 MB × 10 backups), plus the systemd journal.
+
+### Web UI *(optional)*
+
+`nuki-sesami-web` provides a lightweight `aiohttp` + Server-Sent Events (SSE) web interface for door control and live status over MQTT (requires `pip3 install "nuki-sesami[web]"`). It exposes:
+
+- `GET /` — Mobile-first single-page web UI
+- `GET /api/status` — Current JSON status snapshot (lock, door sensor, door state/mode, relays, version, MQTT connection)
+- `GET /api/events` — Real-time SSE status stream
+- `POST /api/door` — Door request (`{"door_request_state": "open" | "openhold" | "close"}` or `1`/`2`/`3`)
+
+By default it binds to `127.0.0.1:8080` (configurable via `config.json` or `nuki-sesami-web -H <host> -P <port>`) and enforces HTTP Basic Auth when `web-auth.json` is present. See [docs/design.md](https://github.com/michelm/nuki-sesami/blob/main/docs/design.md) for the full web UI architecture and HTTP/SSE API specification.
 
 ## MQTT Topics and Bluetooth Protocol
 

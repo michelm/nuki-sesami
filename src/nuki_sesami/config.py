@@ -34,12 +34,18 @@ class GpioConfig(BaseModel):
     model_config = ConfigDict(populate_by_name=True)
 
 
+class WebConfig(BaseModel):
+    host: str = "127.0.0.1"
+    port: int = Field(default=8080, ge=1, le=65535)
+
+
 class SesamiConfig(BaseModel):
     nuki: NukiConfig
     mqtt: MqttConfig
     bluetooth: BluetoothConfig
     gpio: GpioConfig
     pushbutton: PushbuttonLogic
+    web: WebConfig = Field(default_factory=WebConfig)
 
     # The estimated time, in seconds, for the door to open and close
     door_open_time: int = Field(default=40, alias="door-open-time", gt=0)
@@ -122,6 +128,16 @@ class SesamiConfig(BaseModel):
     def gpio_openclose_mode(self) -> int:
         """The GPIO pin number for setting the 'open close' mode"""
         return self.gpio.openclose_mode
+
+    @property
+    def web_host(self) -> str:
+        """The bind host/IP address for the optional web UI"""
+        return self.web.host
+
+    @property
+    def web_port(self) -> int:
+        """The TCP listen port for the optional web UI"""
+        return self.web.port
 
 
 def get_config(prefix: str) -> SesamiConfig:

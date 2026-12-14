@@ -16,8 +16,10 @@ from nuki_sesami.admin import (
     services_remove,
     systemd_service_create,
     systemd_service_remove,
+    web_auth_file_create,
 )
 from nuki_sesami.error import SesamiArgError
+from nuki_sesami.web.auth import load_web_auth
 
 
 def _make_setup_args(**overrides) -> argparse.Namespace:
@@ -293,7 +295,7 @@ def test_services_remove():
     with patch("os.geteuid", return_value=1000), patch("nuki_sesami.admin.run") as mock_run:
         services_remove(logger, dryrun=True)
 
-    assert mock_run.call_count == 7
+    assert mock_run.call_count == 10
     mock_run.assert_any_call(
         [
             "sudo",
@@ -318,6 +320,18 @@ def test_services_remove():
         check=False,
         dryrun=True,
     )
+    mock_run.assert_any_call(
+        [
+            "sudo",
+            "rm",
+            "-vf",
+            "/etc/systemd/system/nuki-sesami-web.service",
+            "/lib/systemd/system/nuki-sesami-web.service",
+        ],
+        logger,
+        check=False,
+        dryrun=True,
+    )
     mock_run.assert_any_call(["sudo", "systemctl", "daemon-reload"], logger, check=True, dryrun=True)
 
 
@@ -334,3 +348,49 @@ def test_services_create_uses_password_env_var(tmp_path):
     auth_file = tmp_path / "auth.json"
     assert json.loads(auth_file.read_text()) == {"username": "sesami", "password": "env-secret"}
     assert mock_service_create.call_count == 2
+
+
+def test_web_auth_file_create(tmp_path):
+    logger = logging.getLogger("test-admin")
+    web_auth_file_create(logger, str(tmp_path), "webuser", "webpass")
+
+    web_auth_file = tmp_path / "web-auth.json"
+    assert stat.S_IMODE(web_auth_file.stat().st_mode) == stat.S_IRUSR
+    loaded = load_web_auth(str(tmp_path))
+    assert loaded is not None
+    assert loaded.verify("webuser", "webpass") is True
+    assert loaded.verify("webuser", "wrong") is False
+
+    with pytest.raises(SesamiArgError):
+        web_auth_file_create(logger, str(tmp_path), None, "webpass")
+
+    with pytest.raises(SesamiArgError):
+        web_auth_file_create(logger, str(tmp_path), "webuser", "")
+
+
+def test_services_create_with_web(tmp_path):
+    logger = logging.getLogger("test-admin")
+    args = _make_setup_args(
+        username="sesami",
+        password="mqtt-secret",
+        dryrun=True,
+        web=True,
+        web_host="127.0.0.1",
+        web_port=8088,
+        web_username="admin",
+        web_password=None,
+    )
+
+    with (
+        patch.dict(os.environ, {"NUKI_SESAMI_WEB_PASSWORD": "web-env-secret"}, clear=False),
+        patch("nuki_sesami.admin.systemd_service_create") as mock_service_create,
+    ):
+        services_create(logger, str(tmp_path), args)
+
+    config = json.loads((tmp_path / "config.json").read_text())
+    assert config["web"] == {"host": "127.0.0.1", "port": 8088}
+    loaded = load_web_auth(str(tmp_path))
+    assert loaded is not None
+    assert loaded.verify("admin", "web-env-secret") is True
+    assert mock_service_create.call_count == 3
+    mock_service_create.assert_any_call(logger, str(tmp_path), "nuki-sesami-web", True)

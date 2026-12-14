@@ -1,0 +1,416 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#0f172a">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <title>Nuki Sesami</title>
+  <style>
+    :root {
+      color-scheme: light dark;
+      --bg: #f1f5f9;
+      --card: #ffffff;
+      --border: #e2e8f0;
+      --text: #0f172a;
+      --muted: #64748b;
+      --primary: #2563eb;
+      --primary-hover: #1d4ed8;
+      --danger: #dc2626;
+      --danger-hover: #b91c1c;
+      --ok: #16a34a;
+      --warn: #d97706;
+      --pill-bg: #f8fafc;
+    }
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --bg: #0f172a;
+        --card: #1e293b;
+        --border: #334155;
+        --text: #f8fafc;
+        --muted: #94a3b8;
+        --primary: #3b82f6;
+        --primary-hover: #2563eb;
+        --danger: #ef4444;
+        --danger-hover: #dc2626;
+        --ok: #22c55e;
+        --warn: #f59e0b;
+        --pill-bg: #0f172a;
+      }
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      min-height: 100vh;
+      font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      display: flex;
+      justify-content: center;
+      padding: 1.25rem 1rem 2rem;
+    }
+    main {
+      width: 100%;
+      max-width: 440px;
+      display: flex;
+      flex-direction: column;
+      gap: 1rem;
+    }
+    header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 0.75rem;
+    }
+    h1 {
+      margin: 0;
+      font-size: 1.35rem;
+      font-weight: 700;
+      letter-spacing: -0.01em;
+    }
+    .conn-badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.4rem;
+      padding: 0.3rem 0.7rem;
+      border-radius: 999px;
+      font-size: 0.8rem;
+      font-weight: 600;
+      background: var(--card);
+      border: 1px solid var(--border);
+    }
+    .dot {
+      width: 0.55rem;
+      height: 0.55rem;
+      border-radius: 50%;
+      background: var(--muted);
+    }
+    .conn-badge.ok .dot { background: var(--ok); }
+    .conn-badge.err .dot { background: var(--danger); }
+    .conn-badge.warn .dot { background: var(--warn); }
+
+    .card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 1rem;
+      padding: 1.25rem;
+      box-shadow: 0 1px 3px rgba(0, 0, 0, 0.06);
+    }
+    .control-card {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 1.15rem;
+      padding: 1.75rem 1.25rem;
+    }
+    .action-btn {
+      width: 100%;
+      max-width: 260px;
+      min-height: 4rem;
+      border: none;
+      border-radius: 1rem;
+      font-size: 1.2rem;
+      font-weight: 700;
+      color: #ffffff;
+      background: var(--primary);
+      cursor: pointer;
+      transition: background 0.15s ease, transform 0.08s ease, opacity 0.15s ease;
+    }
+    .action-btn:hover:not(:disabled) { background: var(--primary-hover); }
+    .action-btn:active:not(:disabled) { transform: scale(0.98); }
+    .action-btn.close-mode { background: var(--danger); }
+    .action-btn.close-mode:hover:not(:disabled) { background: var(--danger-hover); }
+    .action-btn:disabled {
+      opacity: 0.45;
+      cursor: not-allowed;
+    }
+    .hold-row {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.65rem;
+      font-size: 0.95rem;
+      font-weight: 500;
+      user-select: none;
+      cursor: pointer;
+    }
+    .hold-row input[type="checkbox"] {
+      width: 1.2rem;
+      height: 1.2rem;
+      accent-color: var(--primary);
+      cursor: pointer;
+    }
+    .hold-row.disabled {
+      opacity: 0.5;
+      cursor: not-allowed;
+    }
+    .feedback {
+      min-height: 1.25rem;
+      font-size: 0.85rem;
+      color: var(--muted);
+      text-align: center;
+    }
+    .feedback.err { color: var(--danger); }
+    .feedback.ok { color: var(--ok); }
+
+    .section-title {
+      margin: 0 0 0.85rem;
+      font-size: 0.8rem;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      color: var(--muted);
+    }
+    .grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 0.75rem;
+    }
+    .stat {
+      background: var(--pill-bg);
+      border: 1px solid var(--border);
+      border-radius: 0.75rem;
+      padding: 0.7rem 0.85rem;
+    }
+    .stat-label {
+      font-size: 0.75rem;
+      color: var(--muted);
+      margin-bottom: 0.25rem;
+    }
+    .stat-value {
+      font-size: 0.98rem;
+      font-weight: 600;
+    }
+    .relays {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 0.5rem;
+      margin-top: 0.85rem;
+    }
+    .relay-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.4rem;
+      padding: 0.35rem 0.65rem;
+      border-radius: 999px;
+      font-size: 0.8rem;
+      font-weight: 500;
+      background: var(--pill-bg);
+      border: 1px solid var(--border);
+      color: var(--muted);
+    }
+    .relay-pill.active {
+      color: var(--text);
+      border-color: var(--ok);
+    }
+    .relay-pill.active .dot { background: var(--ok); }
+
+    footer {
+      text-align: center;
+      font-size: 0.78rem;
+      color: var(--muted);
+    }
+  </style>
+</head>
+<body>
+  <main>
+    <header>
+      <h1>Nuki Sesami</h1>
+      <div id="conn-badge" class="conn-badge warn" role="status" aria-live="polite">
+        <span class="dot"></span>
+        <span id="conn-text">Connecting</span>
+      </div>
+    </header>
+
+    <section class="card control-card" aria-label="Door controls">
+      <button id="action-btn" class="action-btn" type="button" disabled>Open Door</button>
+      <label id="hold-label" class="hold-row disabled" for="hold-toggle">
+        <input id="hold-toggle" type="checkbox" disabled>
+        <span>Hold door open</span>
+      </label>
+      <div id="feedback" class="feedback" role="status" aria-live="polite"></div>
+    </section>
+
+    <section class="card" aria-label="Live status">
+      <h2 class="section-title">Status</h2>
+      <div class="grid">
+        <div class="stat">
+          <div class="stat-label">Door</div>
+          <div id="door-state" class="stat-value">Unknown</div>
+        </div>
+        <div class="stat">
+          <div class="stat-label">Mode</div>
+          <div id="door-mode" class="stat-value">Unknown</div>
+        </div>
+        <div class="stat">
+          <div class="stat-label">Smart Lock</div>
+          <div id="lock-state" class="stat-value">Unknown</div>
+        </div>
+        <div class="stat">
+          <div class="stat-label">Door Sensor</div>
+          <div id="sensor-state" class="stat-value">Unknown</div>
+        </div>
+      </div>
+
+      <div class="relays" aria-label="Relays">
+        <span id="relay-openclose" class="relay-pill"><span class="dot"></span>openclose</span>
+        <span id="relay-openhold" class="relay-pill"><span class="dot"></span>openhold</span>
+        <span id="relay-opendoor" class="relay-pill"><span class="dot"></span>opendoor</span>
+      </div>
+    </section>
+
+    <footer>
+      nuki-sesami <span id="version">-</span>
+    </footer>
+  </main>
+
+  <script>
+    (() => {
+      const DOOR_CLOSED = 0;
+      const DOOR_OPENED = 1;
+      const DOOR_OPENHOLD = 2;
+
+      const REQ_CLOSE = 1;
+      const REQ_OPEN = 2;
+      const REQ_OPENHOLD = 3;
+
+      const els = {
+        connBadge: document.getElementById("conn-badge"),
+        connText: document.getElementById("conn-text"),
+        actionBtn: document.getElementById("action-btn"),
+        holdLabel: document.getElementById("hold-label"),
+        holdToggle: document.getElementById("hold-toggle"),
+        feedback: document.getElementById("feedback"),
+        doorState: document.getElementById("door-state"),
+        doorMode: document.getElementById("door-mode"),
+        lockState: document.getElementById("lock-state"),
+        sensorState: document.getElementById("sensor-state"),
+        relayOpenclose: document.getElementById("relay-openclose"),
+        relayOpenhold: document.getElementById("relay-openhold"),
+        relayOpendoor: document.getElementById("relay-opendoor"),
+        version: document.getElementById("version"),
+      };
+
+      let currentStatus = null;
+      let sseConnected = false;
+      let busy = false;
+
+      function formatLabel(name) {
+        if (!name) return "Unknown";
+        return String(name).replace(/_/g, " ");
+      }
+
+      function setFeedback(text, kind = "") {
+        els.feedback.textContent = text;
+        els.feedback.className = kind ? `feedback ${kind}` : "feedback";
+      }
+
+      function render() {
+        const mqttOk = Boolean(currentStatus && currentStatus.connected);
+        const online = sseConnected && mqttOk;
+
+        if (online) {
+          els.connBadge.className = "conn-badge ok";
+          els.connText.textContent = "Connected";
+        } else if (!sseConnected) {
+          els.connBadge.className = "conn-badge warn";
+          els.connText.textContent = "Reconnecting";
+        } else {
+          els.connBadge.className = "conn-badge err";
+          els.connText.textContent = "MQTT offline";
+        }
+
+        if (!currentStatus) {
+          els.actionBtn.disabled = true;
+          els.holdToggle.disabled = true;
+          els.holdLabel.classList.add("disabled");
+          return;
+        }
+
+        const doorState = currentStatus.door.state;
+        els.doorState.textContent = formatLabel(currentStatus.door.state_name);
+        els.doorMode.textContent = formatLabel(currentStatus.door.mode_name);
+        els.lockState.textContent = formatLabel(currentStatus.nuki.lock_name);
+        els.sensorState.textContent = formatLabel(currentStatus.nuki.doorsensor_name);
+        els.version.textContent = currentStatus.version || "-";
+
+        els.relayOpenclose.classList.toggle("active", Boolean(currentStatus.relay.openclose));
+        els.relayOpenhold.classList.toggle("active", Boolean(currentStatus.relay.openhold));
+        els.relayOpendoor.classList.toggle("active", Boolean(currentStatus.relay.opendoor));
+
+        const isHoldOpen = doorState === DOOR_OPENHOLD;
+        const isOpening = doorState === DOOR_OPENED;
+
+        if (isHoldOpen) {
+          els.actionBtn.textContent = "Close Door";
+          els.actionBtn.classList.add("close-mode");
+        } else if (isOpening) {
+          els.actionBtn.textContent = "Opening...";
+          els.actionBtn.classList.remove("close-mode");
+        } else {
+          els.actionBtn.textContent = els.holdToggle.checked ? "Open & Hold" : "Open Door";
+          els.actionBtn.classList.remove("close-mode");
+        }
+
+        els.actionBtn.disabled = !online || busy || isOpening;
+        const holdDisabled = !online || busy || doorState !== DOOR_CLOSED;
+        els.holdToggle.disabled = holdDisabled;
+        els.holdLabel.classList.toggle("disabled", holdDisabled);
+      }
+
+      els.holdToggle.addEventListener("change", render);
+
+      els.actionBtn.addEventListener("click", async () => {
+        if (!currentStatus || !currentStatus.connected || busy) return;
+        const isHoldOpen = currentStatus.door.state === DOOR_OPENHOLD;
+        const reqState = isHoldOpen ? REQ_CLOSE : (els.holdToggle.checked ? REQ_OPENHOLD : REQ_OPEN);
+
+        busy = true;
+        setFeedback("Sending command...");
+        render();
+
+        try {
+          const resp = await fetch("/api/door", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ door_request_state: reqState }),
+          });
+          const data = await resp.json().catch(() => ({}));
+          if (resp.ok) {
+            setFeedback(`Command accepted: ${formatLabel(data.door_request_name)}`, "ok");
+          } else {
+            setFeedback(data.error || `Request failed (${resp.status})`, "err");
+          }
+        } catch (err) {
+          setFeedback("Network error while sending command", "err");
+        } finally {
+          busy = false;
+          render();
+        }
+      });
+
+      function connectEvents() {
+        const es = new EventSource("/api/events");
+        es.onopen = () => {
+          sseConnected = true;
+          render();
+        };
+        es.addEventListener("status", (ev) => {
+          try {
+            currentStatus = JSON.parse(ev.data);
+            sseConnected = true;
+            render();
+          } catch (_err) {
+            // Ignore malformed event payloads
+          }
+        });
+        es.onerror = () => {
+          sseConnected = false;
+          render();
+        };
+      }
+
+      connectEvents();
+    })();
+  </script>
+</body>
+</html>

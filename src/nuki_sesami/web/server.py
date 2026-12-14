@@ -1,0 +1,544 @@
+from __future__ import annotations
+
+import argparse
+import asyncio
+import contextlib
+import importlib.metadata
+import importlib.resources
+import json
+import logging
+import os
+import sys
+import time
+from typing import TYPE_CHECKING
+
+import aiomqtt
+from aiohttp import web
+
+from nuki_sesami.config import SesamiConfig, get_config
+from nuki_sesami.lock import NukiDoorsensorState, NukiLockState
+from nuki_sesami.state import DoorMode, DoorRequestState, DoorState
+from nuki_sesami.util import get_config_path, get_prefix, getlogger, mqtt_payload_decode, mqtt_retry_loop
+from nuki_sesami.web.auth import WebAuthConfig, load_web_auth, parse_basic_auth_header
+
+if TYPE_CHECKING:
+    from collections.abc import Awaitable, Callable
+    from logging import Logger
+
+MAX_SSE_CLIENTS = 20
+SSE_QUEUE_SIZE = 16
+SSE_KEEPALIVE_INTERVAL = 15.0
+DOOR_COMMAND_COOLDOWN = 2.0
+LOOPBACK_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
+
+
+class CommandRateLimitError(Exception):
+    """Raised when door commands arrive faster than the configured cooldown."""
+
+
+class SesamiWebAgent:
+    """Tracks live MQTT state for the web UI and fans out updates to SSE clients."""
+
+    def __init__(
+        self,
+        logger: Logger,
+        nuki_device: str,
+        version: str,
+        *,
+        command_cooldown: float = DOOR_COMMAND_COOLDOWN,
+    ) -> None:
+        self._logger = logger
+        self._nuki_device = nuki_device
+        self._version = version
+        self._connected = False
+        self._nuki_lock = NukiLockState.undefined
+        self._nuki_doorsensor = NukiDoorsensorState.unknown
+        self._door_state = DoorState.closed
+        self._door_mode = DoorMode.openclose
+        self._relay_openclose = False
+        self._relay_openhold = False
+        self._relay_opendoor = False
+        self._mqtt: aiomqtt.Client | None = None
+        self._subscribers: set[asyncio.Queue[str]] = set()
+        self._command_cooldown = command_cooldown
+        self._last_command_at: float | None = None
+
+    @property
+    def logger(self) -> Logger:
+        return self._logger
+
+    @property
+    def nuki_device(self) -> str:
+        return self._nuki_device
+
+    @property
+    def connected(self) -> bool:
+        return self._connected
+
+    @property
+    def version(self) -> str:
+        return self._version
+
+    @version.setter
+    def version(self, value: str) -> None:
+        self._version = value
+        self.broadcast_status()
+
+    @property
+    def nuki_lock(self) -> NukiLockState:
+        return self._nuki_lock
+
+    @nuki_lock.setter
+    def nuki_lock(self, state: NukiLockState) -> None:
+        self._nuki_lock = state
+        self.broadcast_status()
+
+    @property
+    def nuki_doorsensor(self) -> NukiDoorsensorState:
+        return self._nuki_doorsensor
+
+    @nuki_doorsensor.setter
+    def nuki_doorsensor(self, state: NukiDoorsensorState) -> None:
+        self._nuki_doorsensor = state
+        self.broadcast_status()
+
+    @property
+    def door_state(self) -> DoorState:
+        return self._door_state
+
+    @door_state.setter
+    def door_state(self, state: DoorState) -> None:
+        self._door_state = state
+        self.broadcast_status()
+
+    @property
+    def door_mode(self) -> DoorMode:
+        return self._door_mode
+
+    @door_mode.setter
+    def door_mode(self, mode: DoorMode) -> None:
+        self._door_mode = mode
+        self.broadcast_status()
+
+    @property
+    def relay_openclose(self) -> bool:
+        return self._relay_openclose
+
+    @relay_openclose.setter
+    def relay_openclose(self, state: bool) -> None:
+        self._relay_openclose = state
+        self.broadcast_status()
+
+    @property
+    def relay_openhold(self) -> bool:
+        return self._relay_openhold
+
+    @relay_openhold.setter
+    def relay_openhold(self, state: bool) -> None:
+        self._relay_openhold = state
+        self.broadcast_status()
+
+    @property
+    def relay_opendoor(self) -> bool:
+        return self._relay_opendoor
+
+    @relay_opendoor.setter
+    def relay_opendoor(self, state: bool) -> None:
+        self._relay_opendoor = state
+        self.broadcast_status()
+
+    def activate(self, client: aiomqtt.Client) -> None:
+        """Marks the MQTT connection active and notifies connected web clients."""
+        self._mqtt = client
+        self._connected = True
+        self.broadcast_status()
+
+    def clear_mqtt(self) -> None:
+        """Clears the MQTT reference on disconnect and notifies connected web clients."""
+        self._mqtt = None
+        self._connected = False
+        self.broadcast_status()
+
+    def get_status(self) -> dict[str, object]:
+        """Returns the current door, lock, relay, and connection snapshot."""
+        return {
+            "connected": self._connected,
+            "nuki": {
+                "lock": self._nuki_lock.value,
+                "lock_name": self._nuki_lock.name,
+                "doorsensor": self._nuki_doorsensor.value,
+                "doorsensor_name": self._nuki_doorsensor.name,
+            },
+            "door": {
+                "state": self._door_state.value,
+                "state_name": self._door_state.name,
+                "mode": self._door_mode.value,
+                "mode_name": self._door_mode.name,
+            },
+            "relay": {
+                "openclose": self._relay_openclose,
+                "openhold": self._relay_openhold,
+                "opendoor": self._relay_opendoor,
+            },
+            "version": self._version,
+        }
+
+    def subscribe(self) -> asyncio.Queue[str]:
+        """Registers an SSE subscriber queue."""
+        if len(self._subscribers) >= MAX_SSE_CLIENTS:
+            err_msg = "maximum number of live status subscribers reached"
+            raise RuntimeError(err_msg)
+        queue: asyncio.Queue[str] = asyncio.Queue(maxsize=SSE_QUEUE_SIZE)
+        self._subscribers.add(queue)
+        return queue
+
+    def unsubscribe(self, queue: asyncio.Queue[str]) -> None:
+        """Unregisters an SSE subscriber queue."""
+        self._subscribers.discard(queue)
+
+    def broadcast_status(self) -> None:
+        """Pushes the latest JSON status snapshot to all SSE subscribers."""
+        if not self._subscribers:
+            return
+        payload = json.dumps(self.get_status())
+        for queue in tuple(self._subscribers):
+            if queue.full():
+                with contextlib.suppress(asyncio.QueueEmpty):
+                    queue.get_nowait()
+            with contextlib.suppress(asyncio.QueueFull):
+                queue.put_nowait(payload)
+
+    async def publish_door_request(self, request_state: DoorRequestState, client_ip: str = "unknown") -> None:
+        """Validates rate limit and publishes a door request over MQTT."""
+        if request_state == DoorRequestState.none:
+            err_msg = "door_request_state must be close (1), open (2), or openhold (3)"
+            raise ValueError(err_msg)
+
+        if self._mqtt is None or not self._connected:
+            err_msg = "MQTT broker not connected"
+            raise ConnectionError(err_msg)
+
+        now = time.monotonic()
+        if self._last_command_at is not None and (now - self._last_command_at) < self._command_cooldown:
+            err_msg = "door command rate limit exceeded; please wait before retrying"
+            raise CommandRateLimitError(err_msg)
+
+        self._last_command_at = now
+        topic = f"sesami/{self._nuki_device}/request/state"
+        self._logger.info(
+            "[web] door request %s (%i) from %s -> publish %s",
+            request_state.name,
+            request_state.value,
+            client_ip,
+            topic,
+        )
+        await self._mqtt.publish(topic, request_state.value)
+
+
+APP_AGENT_KEY: web.AppKey[SesamiWebAgent] = web.AppKey("agent", SesamiWebAgent)
+APP_AUTH_KEY: web.AppKey[WebAuthConfig] = web.AppKey("auth", WebAuthConfig)
+APP_KEEPALIVE_KEY: web.AppKey[float] = web.AppKey("keepalive_interval", float)
+APP_HTML_KEY: web.AppKey[str] = web.AppKey("index_html", str)
+APP_MQTT_TASK_KEY: web.AppKey[asyncio.Task[None]] = web.AppKey("mqtt_task", asyncio.Task)
+
+
+def _parse_door_request(payload: object) -> DoorRequestState:
+    """Parses and validates a POST /api/door JSON payload."""
+    if not isinstance(payload, dict) or "door_request_state" not in payload:
+        err_msg = "missing required field: door_request_state"
+        raise ValueError(err_msg)
+
+    raw = payload["door_request_state"]
+    if isinstance(raw, bool):
+        err_msg = "door_request_state must be an integer or action name"
+        raise TypeError(err_msg)
+
+    if isinstance(raw, str):
+        try:
+            state = DoorRequestState[raw.strip().lower()]
+        except KeyError:
+            err_msg = f"invalid door_request_state: {raw!r}"
+            raise ValueError(err_msg) from None
+    elif isinstance(raw, int):
+        try:
+            state = DoorRequestState(raw)
+        except ValueError:
+            err_msg = f"invalid door_request_state: {raw!r}"
+            raise ValueError(err_msg) from None
+    else:
+        err_msg = "door_request_state must be an integer or action name"
+        raise TypeError(err_msg)
+
+    if state == DoorRequestState.none:
+        err_msg = "door_request_state 'none' (0) is not allowed"
+        raise ValueError(err_msg)
+
+    return state
+
+
+def _apply_mqtt_message(agent: SesamiWebAgent, device: str, topic: str, payload: str) -> None:
+    if topic == f"nuki/{device}/state":
+        agent.nuki_lock = NukiLockState(int(payload))
+    elif topic == f"nuki/{device}/doorsensorState":
+        agent.nuki_doorsensor = NukiDoorsensorState(int(payload))
+    elif topic == f"sesami/{device}/state":
+        agent.door_state = DoorState(int(payload))
+    elif topic == f"sesami/{device}/mode":
+        agent.door_mode = DoorMode(int(payload))
+    elif topic == f"sesami/{device}/relay/openclose":
+        agent.relay_openclose = bool(int(payload))
+    elif topic == f"sesami/{device}/relay/openhold":
+        agent.relay_openhold = bool(int(payload))
+    elif topic == f"sesami/{device}/relay/opendoor":
+        agent.relay_opendoor = bool(int(payload))
+    elif topic == f"sesami/{device}/version":
+        agent.version = payload
+
+
+async def mqtt_receiver(client: aiomqtt.Client, agent: SesamiWebAgent) -> None:
+    device = agent.nuki_device
+    async for msg in client.messages:
+        topic = str(msg.topic)
+        try:
+            payload = mqtt_payload_decode(msg.payload)
+        except (UnicodeDecodeError, TypeError) as err:
+            agent.logger.warning("[mqtt] ignoring undecodable payload on %s: %s", topic, err)
+            continue
+
+        agent.logger.debug("[mqtt] receive %s=%s", topic, payload)
+        try:
+            _apply_mqtt_message(agent, device, topic, payload)
+        except ValueError as err:
+            agent.logger.warning("[mqtt] ignoring invalid payload on %s (%r): %s", topic, payload, err)
+
+
+async def mqtt_worker(agent: SesamiWebAgent, config: SesamiConfig) -> None:
+    """Maintains the MQTT connection and subscribes to status topics."""
+    device = agent.nuki_device
+    async for attempt in mqtt_retry_loop(agent.logger):
+        try:
+            async with aiomqtt.Client(
+                config.mqtt_host,
+                port=config.mqtt_port,
+                username=config.mqtt_username,
+                password=config.mqtt_password,
+            ) as client:
+                await client.subscribe(f"nuki/{device}/state")
+                await client.subscribe(f"nuki/{device}/doorsensorState")
+                await client.subscribe(f"sesami/{device}/state")
+                await client.subscribe(f"sesami/{device}/mode")
+                await client.subscribe(f"sesami/{device}/relay/openclose")
+                await client.subscribe(f"sesami/{device}/relay/openhold")
+                await client.subscribe(f"sesami/{device}/relay/opendoor")
+                await client.subscribe(f"sesami/{device}/version")
+                agent.activate(client)
+                try:
+                    await mqtt_receiver(client, agent)
+                finally:
+                    agent.clear_mqtt()
+        except aiomqtt.MqttError:
+            agent.logger.error("mqtt connection failed (attempt %i)", attempt)
+
+
+def _load_index_html() -> str:
+    return (importlib.resources.files("nuki_sesami.web") / "static" / "index.html").read_text(encoding="utf-8")
+
+
+@web.middleware
+async def _basic_auth_middleware(
+    request: web.Request,
+    handler: Callable[[web.Request], Awaitable[web.StreamResponse]],
+) -> web.StreamResponse:
+    auth = request.app.get(APP_AUTH_KEY)
+    if auth is not None:
+        creds = parse_basic_auth_header(request.headers.get("Authorization"))
+        if creds is None or not auth.verify(creds[0], creds[1]):
+            return web.Response(
+                status=401,
+                text="Unauthorized",
+                headers={"WWW-Authenticate": 'Basic realm="Nuki Sesami"'},
+            )
+    return await handler(request)
+
+
+async def _handle_index(request: web.Request) -> web.Response:
+    return web.Response(text=request.app[APP_HTML_KEY], content_type="text/html", charset="utf-8")
+
+
+async def _handle_status(request: web.Request) -> web.Response:
+    agent = request.app[APP_AGENT_KEY]
+    return web.json_response(agent.get_status())
+
+
+async def _handle_events(request: web.Request) -> web.StreamResponse:
+    agent = request.app[APP_AGENT_KEY]
+    keepalive = request.app[APP_KEEPALIVE_KEY]
+    try:
+        queue = agent.subscribe()
+    except RuntimeError as err:
+        return web.json_response({"error": str(err)}, status=503)
+
+    response = web.StreamResponse(
+        status=200,
+        reason="OK",
+        headers={
+            "Content-Type": "text/event-stream",
+            "Cache-Control": "no-cache",
+            "Connection": "keep-alive",
+            "X-Accel-Buffering": "no",
+        },
+    )
+    await response.prepare(request)
+
+    try:
+        initial = json.dumps(agent.get_status())
+        await response.write(f"event: status\ndata: {initial}\n\n".encode())
+        while True:
+            try:
+                payload = await asyncio.wait_for(queue.get(), timeout=keepalive)
+                await response.write(f"event: status\ndata: {payload}\n\n".encode())
+            except TimeoutError:
+                await response.write(b": keepalive\n\n")
+    except (asyncio.CancelledError, ConnectionResetError):
+        pass
+    finally:
+        agent.unsubscribe(queue)
+
+    return response
+
+
+async def _handle_door(request: web.Request) -> web.Response:
+    agent = request.app[APP_AGENT_KEY]
+    try:
+        body = await request.json()
+    except (json.JSONDecodeError, UnicodeDecodeError, ValueError):
+        return web.json_response({"error": "invalid JSON body"}, status=400)
+
+    try:
+        door_request = _parse_door_request(body)
+    except (TypeError, ValueError) as err:
+        return web.json_response({"error": str(err)}, status=400)
+
+    client_ip = request.remote or "unknown"
+    try:
+        await agent.publish_door_request(door_request, client_ip=client_ip)
+    except CommandRateLimitError as err:
+        return web.json_response({"error": str(err)}, status=429)
+    except (ConnectionError, aiomqtt.MqttError) as err:
+        return web.json_response({"error": str(err)}, status=503)
+
+    return web.json_response(
+        {
+            "accepted": True,
+            "door_request_state": door_request.value,
+            "door_request_name": door_request.name,
+        },
+        status=202,
+    )
+
+
+def create_app(
+    agent: SesamiWebAgent,
+    config: SesamiConfig | None = None,
+    auth: WebAuthConfig | None = None,
+    *,
+    start_mqtt: bool = True,
+    keepalive_interval: float = SSE_KEEPALIVE_INTERVAL,
+) -> web.Application:
+    """Creates and configures the aiohttp web application."""
+    app = web.Application(middlewares=[_basic_auth_middleware])
+    app[APP_AGENT_KEY] = agent
+    if auth is not None:
+        app[APP_AUTH_KEY] = auth
+    app[APP_KEEPALIVE_KEY] = keepalive_interval
+    app[APP_HTML_KEY] = _load_index_html()
+
+    app.router.add_get("/", _handle_index)
+    app.router.add_get("/api/status", _handle_status)
+    app.router.add_get("/api/events", _handle_events)
+    app.router.add_post("/api/door", _handle_door)
+
+    if start_mqtt:
+        if config is None:
+            err_msg = "config is required when start_mqtt=True"
+            raise ValueError(err_msg)
+
+        async def _on_startup(running_app: web.Application) -> None:
+            running_app[APP_MQTT_TASK_KEY] = asyncio.create_task(mqtt_worker(agent, config))
+
+        async def _on_cleanup(running_app: web.Application) -> None:
+            task = running_app.pop(APP_MQTT_TASK_KEY, None)
+            if task is not None:
+                task.cancel()
+                with contextlib.suppress(asyncio.CancelledError):
+                    await task
+
+        app.on_startup.append(_on_startup)
+        app.on_cleanup.append(_on_cleanup)
+
+    return app
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(
+        prog="nuki-sesami-web",
+        description="Web user interface for controlling and monitoring the Nuki Sesami electric door",
+        formatter_class=argparse.ArgumentDefaultsHelpFormatter,
+    )
+    parser.add_argument("-p", "--prefix", help="runtime system root; e.g. '~/.local' or '/'", type=str, default=None)
+    parser.add_argument(
+        "-c",
+        "--cpath",
+        help="configuration path; e.g. '/etc/nuki-sesami' or '~/.config/nuki-sesami'",
+        type=str,
+        default=None,
+    )
+    parser.add_argument("-H", "--host", help="bind host/IP override (defaults to config.json)", type=str, default=None)
+    parser.add_argument("-P", "--port", help="TCP port override (defaults to config.json)", type=int, default=None)
+    parser.add_argument("-V", "--verbose", help="be verbose", action="store_true")
+    parser.add_argument("-v", "--version", help="print version and exit", action="store_true")
+
+    args = parser.parse_args()
+    version = importlib.metadata.version("nuki-sesami")
+    if args.version:
+        print(version)  # noqa: T201
+        sys.exit(0)
+
+    prefix = args.prefix or get_prefix()
+    cpath = args.cpath or get_config_path()
+    logpath = os.path.join(prefix, "var/log/nuki-sesami-web")
+    os.makedirs(logpath, exist_ok=True)
+
+    logger = getlogger("nuki-sesami-web", logpath, level=logging.DEBUG if args.verbose else logging.INFO)
+    config = get_config(cpath)
+    auth = load_web_auth(cpath)
+
+    host = args.host or config.web_host
+    port = args.port or config.web_port
+
+    logger.info("version          : %s", version)
+    logger.info("prefix           : %s", prefix)
+    logger.info("config-path      : %s", cpath)
+    logger.info("nuki.device      : %s", config.nuki_device)
+    logger.info("mqtt.host        : %s", config.mqtt_host)
+    logger.info("mqtt.port        : %i", config.mqtt_port)
+    logger.info("web.host         : %s", host)
+    logger.info("web.port         : %i", port)
+    logger.info("web.auth         : %s", "enabled" if auth is not None else "disabled")
+    if auth is None and host not in LOOPBACK_HOSTS:
+        logger.warning("web authentication is disabled while binding to non-loopback host '%s'", host)
+
+    agent = SesamiWebAgent(logger, config.nuki_device, version)
+    app = create_app(agent, config=config, auth=auth, start_mqtt=True)
+
+    try:
+        web.run_app(app, host=host, port=port, access_log=logger, print=None)
+    except KeyboardInterrupt:
+        logger.info("program terminated; keyboard interrupt")
+    except Exception:
+        logger.exception("something went wrong, exception")
+        sys.exit(1)
+
+
+if __name__ == "__main__":
+    main()

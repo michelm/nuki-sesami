@@ -55,6 +55,17 @@ def test_sesami_config():
     assert sesami_config.door_open_time == 40
     assert sesami_config.door_close_time == 10
     assert sesami_config.lock_unlatch_time == 4
+    assert sesami_config.web_host == "127.0.0.1"
+    assert sesami_config.web_port == 8080
+
+
+def test_sesami_config_custom_web():
+    config = _base_config()
+    config["web"] = {"host": "0.0.0.0", "port": 9090}
+    sesami_config = SesamiConfig.model_validate(config)
+
+    assert sesami_config.web_host == "0.0.0.0"
+    assert sesami_config.web_port == 9090
 
 
 @pytest.mark.parametrize(
@@ -75,13 +86,15 @@ def test_sesami_config():
         (("door-open-time",), -1),
         (("door-close-time",), 0),
         (("lock-unlatch-time",), 0),
+        (("web", "port"), 0),
+        (("web", "port"), 65536),
     ],
 )
 def test_sesami_config_rejects_out_of_range_values(path, value):
     config = copy.deepcopy(_base_config())
     target = config
     for key in path[:-1]:
-        target = target[key]
+        target = target.setdefault(key, {})
     target[path[-1]] = value
 
     with pytest.raises(ValidationError):

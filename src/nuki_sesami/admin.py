@@ -13,6 +13,7 @@ from logging import Logger
 from nuki_sesami.error import SesamiArgError
 from nuki_sesami.state import PushbuttonLogic
 from nuki_sesami.util import get_config_path, get_prefix, getlogger, run
+from nuki_sesami.web.auth import create_web_auth_record
 
 SYSTEMD_UNIT_DIR = "/etc/systemd/system"
 LEGACY_SYSTEMD_UNIT_DIR = "/lib/systemd/system"
@@ -46,6 +47,11 @@ SYSTEMD_UNITS = {
         "description": "Receives commands from Smartphones and forwards them to nuki-sesami",
         "after": "network.target mosquitto.service bluetooth.target",
         "wants": "network.target bluetooth.target",
+    },
+    "nuki-sesami-web": {
+        "description": "Web user interface for nuki-sesami electric door controller",
+        "after": "network.target mosquitto.service",
+        "wants": "network.target",
     },
 }
 
@@ -110,6 +116,11 @@ def config_file_create(logger: Logger, cpath: str, args: argparse.Namespace) -> 
         "door-close-time": args.door_close_time,
         "lock-unlatch-time": args.lock_unlatch_time,
     }
+    if getattr(args, "web", False):
+        config["web"] = {
+            "host": getattr(args, "web_host", "127.0.0.1"),
+            "port": getattr(args, "web_port", 8080),
+        }
 
     fname = _write_json_atomic(cpath, "config.json", config, stat.S_IRUSR | stat.S_IWUSR | stat.S_IRGRP)
     logger.info("created '%s'", fname)
@@ -134,6 +145,19 @@ def auth_file_create(logger: Logger, cpath: str, username: str | None, password:
 
     auth = {"username": username, "password": password}
     fname = _write_json_atomic(cpath, "auth.json", auth, stat.S_IRUSR)
+    logger.info("created '%s'", fname)
+
+
+def web_auth_file_create(logger: Logger, cpath: str, username: str | None, password: str | None) -> None:
+    """Creates a web authentication file (<cpath>/web-auth.json) with a salted scrypt hash."""
+    if not username:
+        raise SesamiArgError(["--web-username"])
+
+    if not password:
+        raise SesamiArgError(["--web-password"])
+
+    auth = create_web_auth_record(username, password)
+    fname = _write_json_atomic(cpath, "web-auth.json", auth, stat.S_IRUSR)
     logger.info("created '%s'", fname)
 
 
@@ -218,6 +242,12 @@ def services_create(logger: Logger, cpath: str, args: argparse.Namespace) -> Non
     clients_file_create(logger, cpath)
     systemd_service_create(logger, cpath, "nuki-sesami", args.dryrun)
     systemd_service_create(logger, cpath, "nuki-sesami-bluez", args.dryrun)
+    if getattr(args, "web", False):
+        web_username = getattr(args, "web_username", None)
+        web_password = getattr(args, "web_password", None) or os.environ.get("NUKI_SESAMI_WEB_PASSWORD")
+        if web_username or web_password:
+            web_auth_file_create(logger, cpath, web_username, web_password)
+        systemd_service_create(logger, cpath, "nuki-sesami-web", args.dryrun)
 
 
 def systemd_service_remove(logger: Logger, systemctl: list[str], name: str, dryrun: bool) -> None:
@@ -238,6 +268,7 @@ def services_remove(logger: Logger, dryrun: bool) -> None:
     systemctl = ["systemctl"] if os.geteuid() == 0 else ["sudo", "systemctl"]
     systemd_service_remove(logger, systemctl, "nuki-sesami", dryrun)
     systemd_service_remove(logger, systemctl, "nuki-sesami-bluez", dryrun)
+    systemd_service_remove(logger, systemctl, "nuki-sesami-web", dryrun)
     run([*systemctl, "daemon-reload"], logger, check=True, dryrun=dryrun)
 
 
@@ -306,6 +337,16 @@ def main():
         "-C", "--door-close-time", help="door close time when ending openhold mode", default=10, type=int
     )
     parser.add_argument("-L", "--lock-unlatch-time", help="lock unlatch time", default=4, type=int)
+    parser.add_argument("--web", help="install and enable the optional nuki-sesami-web service", action="store_true")
+    parser.add_argument("--web-host", help="bind host/IP for nuki-sesami-web", default="127.0.0.1", type=str)
+    parser.add_argument("--web-port", help="TCP listen port for nuki-sesami-web", default=8080, type=int)
+    parser.add_argument("--web-username", help="web UI authentication username", default=None, type=str)
+    parser.add_argument(
+        "--web-password",
+        help="web UI authentication password (or NUKI_SESAMI_WEB_PASSWORD env var)",
+        default=None,
+        type=str,
+    )
     parser.add_argument("-R", "--dryrun", help="dummy systemd installation", action="store_true")
     parser.add_argument("-V", "--verbose", help="be verbose", action="store_true")
     version = importlib.metadata.version("nuki-sesami")

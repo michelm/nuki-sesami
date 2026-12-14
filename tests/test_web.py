@@ -1,0 +1,356 @@
+import asyncio
+import base64
+import json
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, MagicMock, patch
+
+import aiomqtt
+import pytest
+from aiohttp.test_utils import TestClient, TestServer
+
+from nuki_sesami.config import SesamiConfig
+from nuki_sesami.lock import NukiDoorsensorState, NukiLockState
+from nuki_sesami.state import DoorMode, DoorRequestState, DoorState, PushbuttonLogic
+from nuki_sesami.web.auth import (
+    WebAuthConfig,
+    create_web_auth_record,
+    load_web_auth,
+    parse_basic_auth_header,
+)
+from nuki_sesami.web.server import (
+    MAX_SSE_CLIENTS,
+    SesamiWebAgent,
+    _apply_mqtt_message,
+    _parse_door_request,
+    create_app,
+    mqtt_receiver,
+    mqtt_worker,
+)
+
+
+def _basic_auth_header(username: str, password: str) -> dict[str, str]:
+    token = base64.b64encode(f"{username}:{password}".encode()).decode("ascii")
+    return {"Authorization": f"Basic {token}"}
+
+
+def _make_config() -> SesamiConfig:
+    return SesamiConfig.model_validate(
+        {
+            "nuki": {"device": "3807B7EC"},
+            "mqtt": {"host": "localhost", "port": 1883, "username": "sesami", "password": "secret"},
+            "bluetooth": {"macaddr": "B8:27:EB:B9:2A:F0", "channel": 4},
+            "gpio": {"pushbutton": 2, "opendoor": 26, "openhold-mode": 20, "openclose-mode": 21},
+            "pushbutton": PushbuttonLogic.openhold.name,
+        }
+    )
+
+
+def test_web_auth_roundtrip_and_verification(tmp_path):
+    assert load_web_auth(str(tmp_path)) is None
+
+    record = create_web_auth_record("admin", "s3cr3t!")
+    auth_file = tmp_path / "web-auth.json"
+    auth_file.write_text(json.dumps(record))
+
+    loaded = load_web_auth(str(tmp_path))
+    assert isinstance(loaded, WebAuthConfig)
+    assert loaded.verify("admin", "s3cr3t!") is True
+    assert loaded.verify("admin", "wrong") is False
+    assert loaded.verify("other", "s3cr3t!") is False
+
+
+def test_load_web_auth_invalid_files(tmp_path):
+    auth_file = tmp_path / "web-auth.json"
+
+    auth_file.write_text(json.dumps({"algorithm": "md5", "username": "a", "salt": "aa", "hash": "bb"}))
+    with pytest.raises(ValueError, match="Unsupported web-auth algorithm"):
+        load_web_auth(str(tmp_path))
+
+    auth_file.write_text(json.dumps({"algorithm": "scrypt", "username": "a", "salt": "!!!", "hash": "bb"}))
+    with pytest.raises(ValueError, match="malformed base64"):
+        load_web_auth(str(tmp_path))
+
+
+def test_parse_basic_auth_header():
+    assert parse_basic_auth_header(None) is None
+    assert parse_basic_auth_header("Bearer abc") is None
+    assert parse_basic_auth_header("Basic not-valid-b64!!!") is None
+    no_colon = base64.b64encode(b"justuser").decode("ascii")
+    assert parse_basic_auth_header(f"Basic {no_colon}") is None
+    valid = base64.b64encode(b"alice:p:a:s:s").decode("ascii")
+    assert parse_basic_auth_header(f"Basic {valid}") == ("alice", "p:a:s:s")
+
+
+@pytest.mark.parametrize(
+    ("payload", "expected"),
+    [
+        ({"door_request_state": 1}, DoorRequestState.close),
+        ({"door_request_state": 2}, DoorRequestState.open),
+        ({"door_request_state": 3}, DoorRequestState.openhold),
+        ({"door_request_state": "close"}, DoorRequestState.close),
+        ({"door_request_state": "OPEN"}, DoorRequestState.open),
+        ({"door_request_state": " openhold "}, DoorRequestState.openhold),
+    ],
+)
+def test_parse_door_request_valid(payload, expected):
+    assert _parse_door_request(payload) == expected
+
+
+@pytest.mark.parametrize(
+    "payload",
+    [
+        "not-a-dict",
+        {},
+        {"door_request_state": 0},
+        {"door_request_state": "none"},
+        {"door_request_state": 99},
+        {"door_request_state": "invalid"},
+        {"door_request_state": True},
+        {"door_request_state": None},
+    ],
+)
+def test_parse_door_request_invalid(payload):
+    with pytest.raises((TypeError, ValueError), match="door_request_state"):
+        _parse_door_request(payload)
+
+
+def test_apply_mqtt_message_updates_agent_status():
+    logger = MagicMock()
+    agent = SesamiWebAgent(logger, "3807B7EC", "2.3.0")
+    device = "3807B7EC"
+
+    _apply_mqtt_message(agent, device, f"nuki/{device}/state", str(NukiLockState.locked.value))
+    _apply_mqtt_message(agent, device, f"nuki/{device}/doorsensorState", str(NukiDoorsensorState.door_closed.value))
+    _apply_mqtt_message(agent, device, f"sesami/{device}/state", str(DoorState.openhold.value))
+    _apply_mqtt_message(agent, device, f"sesami/{device}/mode", str(DoorMode.openhold.value))
+    _apply_mqtt_message(agent, device, f"sesami/{device}/relay/openclose", "0")
+    _apply_mqtt_message(agent, device, f"sesami/{device}/relay/openhold", "1")
+    _apply_mqtt_message(agent, device, f"sesami/{device}/relay/opendoor", "1")
+    _apply_mqtt_message(agent, device, f"sesami/{device}/version", "2.4.0")
+
+    status = agent.get_status()
+    assert status == {
+        "connected": False,
+        "nuki": {
+            "lock": NukiLockState.locked.value,
+            "lock_name": "locked",
+            "doorsensor": NukiDoorsensorState.door_closed.value,
+            "doorsensor_name": "door_closed",
+        },
+        "door": {
+            "state": DoorState.openhold.value,
+            "state_name": "openhold",
+            "mode": DoorMode.openhold.value,
+            "mode_name": "openhold",
+        },
+        "relay": {
+            "openclose": False,
+            "openhold": True,
+            "opendoor": True,
+        },
+        "version": "2.4.0",
+    }
+
+
+def test_index_and_status_endpoints_with_basic_auth(tmp_path):
+    record = create_web_auth_record("sesami", "doorpass")
+    (tmp_path / "web-auth.json").write_text(json.dumps(record))
+    auth = load_web_auth(str(tmp_path))
+
+    async def run_test():
+        logger = MagicMock()
+        agent = SesamiWebAgent(logger, "3807B7EC", "2.3.0")
+        mqtt_client = MagicMock()
+        agent.activate(mqtt_client)
+        app = create_app(agent, auth=auth, start_mqtt=False)
+
+        async with TestClient(TestServer(app)) as client:
+            # Missing credentials -> 401
+            resp = await client.get("/api/status")
+            assert resp.status == 401
+            assert resp.headers["WWW-Authenticate"] == 'Basic realm="Nuki Sesami"'
+
+            # Wrong credentials -> 401
+            resp = await client.get("/api/status", headers=_basic_auth_header("sesami", "wrong"))
+            assert resp.status == 401
+
+            # Valid credentials -> 200
+            headers = _basic_auth_header("sesami", "doorpass")
+            resp = await client.get("/", headers=headers)
+            assert resp.status == 200
+            body = await resp.text()
+            assert "Nuki Sesami" in body
+            assert "/api/events" in body
+
+            resp = await client.get("/api/status", headers=headers)
+            assert resp.status == 200
+            data = await resp.json()
+            assert data["connected"] is True
+            assert data["version"] == "2.3.0"
+
+    asyncio.run(run_test())
+
+
+def test_door_command_publish_validation_and_rate_limit():
+    async def run_test():
+        logger = MagicMock()
+        agent = SesamiWebAgent(logger, "3807B7EC", "2.3.0", command_cooldown=60.0)
+        mqtt_client = MagicMock()
+        mqtt_client.publish = AsyncMock()
+        app = create_app(agent, start_mqtt=False)
+
+        async with TestClient(TestServer(app)) as client:
+            # MQTT disconnected -> 503
+            resp = await client.post("/api/door", json={"door_request_state": "open"})
+            assert resp.status == 503
+
+            # Connect MQTT
+            agent.activate(mqtt_client)
+
+            # Invalid JSON -> 400
+            resp = await client.post("/api/door", data="not json", headers={"Content-Type": "application/json"})
+            assert resp.status == 400
+
+            # Invalid action -> 400
+            resp = await client.post("/api/door", json={"door_request_state": 0})
+            assert resp.status == 400
+
+            # Valid action -> 202 and MQTT publish
+            resp = await client.post("/api/door", json={"door_request_state": "openhold"})
+            assert resp.status == 202
+            data = await resp.json()
+            assert data == {"accepted": True, "door_request_state": 3, "door_request_name": "openhold"}
+            mqtt_client.publish.assert_awaited_once_with("sesami/3807B7EC/request/state", 3)
+
+            # Immediate second command -> 429 rate limited
+            resp = await client.post("/api/door", json={"door_request_state": "close"})
+            assert resp.status == 429
+            assert mqtt_client.publish.await_count == 1
+
+    asyncio.run(run_test())
+
+
+def test_sse_events_streams_initial_and_live_updates():
+    async def run_test():
+        logger = MagicMock()
+        agent = SesamiWebAgent(logger, "3807B7EC", "2.3.0")
+        app = create_app(agent, start_mqtt=False, keepalive_interval=0.05)
+
+        async with TestClient(TestServer(app)) as client:
+            resp = await client.get("/api/events")
+            assert resp.status == 200
+            assert resp.headers["Content-Type"].startswith("text/event-stream")
+
+            # Read initial status event
+            event_line = await resp.content.readline()
+            data_line = await resp.content.readline()
+            blank_line = await resp.content.readline()
+            assert event_line == b"event: status\n"
+            assert blank_line == b"\n"
+            initial = json.loads(data_line.decode().removeprefix("data: "))
+            assert initial["door"]["state_name"] == "closed"
+
+            # Trigger a live state update
+            agent.door_state = DoorState.openhold
+
+            event_line = await resp.content.readline()
+            data_line = await resp.content.readline()
+            blank_line = await resp.content.readline()
+            assert event_line == b"event: status\n"
+            assert blank_line == b"\n"
+            updated = json.loads(data_line.decode().removeprefix("data: "))
+            assert updated["door"]["state_name"] == "openhold"
+
+            # Verify keepalive fires after timeout
+            keepalive_line = await resp.content.readline()
+            assert keepalive_line == b": keepalive\n"
+
+            resp.close()
+
+    asyncio.run(run_test())
+
+
+def test_sse_events_rejects_when_max_clients_reached():
+    async def run_test():
+        logger = MagicMock()
+        agent = SesamiWebAgent(logger, "3807B7EC", "2.3.0")
+        queues = [agent.subscribe() for _ in range(MAX_SSE_CLIENTS)]
+        app = create_app(agent, start_mqtt=False)
+
+        try:
+            async with TestClient(TestServer(app)) as client:
+                resp = await client.get("/api/events")
+                assert resp.status == 503
+        finally:
+            for q in queues:
+                agent.unsubscribe(q)
+
+    asyncio.run(run_test())
+
+
+def test_mqtt_receiver_ignores_bad_payloads():
+    class FakeClient:
+        def __init__(self, msgs):
+            self.messages = self._iter(msgs)
+
+        async def _iter(self, msgs):
+            for msg in msgs:
+                yield msg
+
+    async def run_test():
+        logger = MagicMock()
+        agent = SesamiWebAgent(logger, "3807B7EC", "2.3.0")
+        msgs = [
+            SimpleNamespace(topic="nuki/3807B7EC/state", payload=b"\xff\xfe"),
+            SimpleNamespace(topic="nuki/3807B7EC/state", payload=b"not-an-int"),
+            SimpleNamespace(topic="sesami/3807B7EC/state", payload=b"2"),
+        ]
+        await mqtt_receiver(FakeClient(msgs), agent)
+
+        assert agent.door_state == DoorState.openhold
+        assert logger.warning.call_count == 2
+
+    asyncio.run(run_test())
+
+
+def test_mqtt_worker_subscribes_and_clears_on_disconnect():
+    class FakeMqttContext:
+        def __init__(self):
+            self.subscribed: list[str] = []
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, exc_type, exc, tb):
+            return False
+
+        async def subscribe(self, topic: str):
+            self.subscribed.append(topic)
+
+    async def run_test():
+        logger = MagicMock()
+        agent = SesamiWebAgent(logger, "3807B7EC", "2.3.0")
+        config = _make_config()
+        fake_client = FakeMqttContext()
+
+        async def fake_retry_loop(_logger):
+            yield 1
+
+        async def fake_receiver(_client, a):
+            assert a.connected is True
+            err_msg = "lost broker"
+            raise aiomqtt.MqttError(err_msg)
+
+        with (
+            patch("nuki_sesami.web.server.mqtt_retry_loop", side_effect=fake_retry_loop),
+            patch("nuki_sesami.web.server.aiomqtt.Client", return_value=fake_client),
+            patch("nuki_sesami.web.server.mqtt_receiver", side_effect=fake_receiver),
+        ):
+            await mqtt_worker(agent, config)
+
+        assert agent.connected is False
+        assert "sesami/3807B7EC/version" in fake_client.subscribed
+        assert "nuki/3807B7EC/state" in fake_client.subscribed
+        logger.error.assert_called_once_with("mqtt connection failed (attempt %i)", 1)
+
+    asyncio.run(run_test())
