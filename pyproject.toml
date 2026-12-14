@@ -80,7 +80,7 @@ dependencies = [
   "mypy>=1.0.0",
 ]
 [tool.hatch.envs.types.scripts]
-check = "mypy --install-types --non-interactive {args:src/nuki_sesami tests}"
+check = "mypy --install-types --non-interactive {args:src/nuki_sesami}"
 
 [tool.coverage.run]
 source_pkgs = ["nuki_sesami", "tests"]

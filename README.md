@@ -300,14 +300,16 @@ To run `nuki-sesami` locally without Raspberry Pi GPIO hardware, use `gpiozero`'
 export GPIOZERO_PIN_FACTORY=mock
 ```
 
-Run formatting/linting, type checking, and unit tests with [Hatch](https://hatch.pypa.io/):
+Run formatting/linting, type checking, and unit tests with [Hatch](https://hatch.pypa.io/) (or run `./build.sh` to run all checks and build verified `dist/` artifacts locally):
 
 ```bash
 hatch check fmt
 hatch check code
-hatch run types:check src/nuki_sesami
+hatch run types:check
 hatch run test
 ```
+
+Publishing to PyPI is automated via [publish.yml](https://github.com/michelm/nuki-sesami/blob/main/.github/workflows/publish.yml) using PyPI Trusted Publishing (OIDC) when a GitHub Release (`vX.Y.Z`) matching `src/nuki_sesami/__about__.py` is published.
 
 ## License
 
