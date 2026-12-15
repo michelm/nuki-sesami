@@ -45,7 +45,7 @@ Mosquitto MQTT Broker
   - `src/nuki_sesami/web/static/index.html` — Zero-build, self-contained mobile-first SPA (HTML, CSS, and vanilla JS).
 - **Configuration & Admin integration**:
   - `src/nuki_sesami/config.py` — Optional `WebConfig` (`host: str = "127.0.0.1"`, `port: int = 8080`) on `SesamiConfig`, backward-compatible with existing `config.json` files.
-  - `src/nuki_sesami/admin.py` — Optional `nuki-sesami-web` systemd unit (`After=network.target mosquitto.service`, non-root `User=`/`Group=`) enabled via `--web` / `NUKI_SESAMI_WEB`, `web-auth.json` (`0400`) creation using `NUKI_SESAMI_WEB_PASSWORD`, `nuki-sesami-admin env` template generation, and automatic `~/.config/nuki-sesami/nuki-sesami.env` loading.
+  - `src/nuki_sesami/admin.py` — Optional `nuki-sesami-web` systemd unit (`After=network.target mosquitto.service`, non-root `User=`/`Group=`) enabled via `--web` / `NUKI_SESAMI_WEB`, `web-auth.json` (`0400`) creation using `NUKI_SESAMI_WEB_PASSWORD`, `nuki-sesami-admin env` template generation, and automatic `~/.config/nuki-sesami/setup.env` loading.
 
 ## Runtime Design (`SesamiWebAgent` + `aiohttp`)
 

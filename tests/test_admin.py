@@ -439,7 +439,7 @@ def test_services_create_with_web_requires_web_password_env_var(tmp_path):
 
 def test_env_file_create_and_force_guard(tmp_path):
     logger = logging.getLogger("test-admin")
-    env_file = tmp_path / "nested" / "nuki-sesami.env"
+    env_file = tmp_path / "nested" / "setup.env"
 
     with patch("nuki_sesami.admin.detect_bluetooth_macaddr", return_value="B8:27:EB:B9:2A:F0"):
         created = env_file_create(logger, str(env_file))
@@ -633,7 +633,7 @@ def test_build_parser_version_without_action(capsys):
 
 
 def test_parse_and_load_env_file(tmp_path):
-    env_file = tmp_path / "nuki-sesami.env"
+    env_file = tmp_path / "setup.env"
     env_file.write_text(
         "# comment\n"
         "\n"

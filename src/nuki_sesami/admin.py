@@ -24,7 +24,7 @@ LEGACY_SYSTEMD_UNIT_DIR = "/lib/systemd/system"
 DEVICE_ENV = "NUKI_SESAMI_DEVICE"
 MQTT_AUTH_ENV = "NUKI_SESAMI_PASSWORD"
 WEB_AUTH_ENV = "NUKI_SESAMI_WEB_PASSWORD"
-DEFAULT_ENV_FILE = "~/.config/nuki-sesami/nuki-sesami.env"
+DEFAULT_ENV_FILE = "~/.config/nuki-sesami/setup.env"
 BLUETOOTH_MAC_RE = re.compile(r"^Controller\s+([0-9A-Fa-f]{2}(?::[0-9A-Fa-f]{2}){5})\b")
 MIN_QUOTED_LEN = 2
 
@@ -535,7 +535,7 @@ def build_parser(version: str) -> argparse.ArgumentParser:
     )
     parser.add_argument(
         "--no-env-file",
-        help="do not load ~/.config/nuki-sesami/nuki-sesami.env automatically",
+        help="do not load ~/.config/nuki-sesami/setup.env automatically",
         action="store_true",
     )
     parser.add_argument(

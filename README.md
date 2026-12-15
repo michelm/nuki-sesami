@@ -117,12 +117,12 @@ Where `<DEVID>` is the hexadecimal Nuki device ID (e.g., `3807B7EC`), found in t
 
 ### 4. Configure and start Nuki Sesami services
 
-With the virtual environment still active, generate a restricted (`0600`) environment template at `~/.config/nuki-sesami/nuki-sesami.env`, fill in your values, and run `setup` and `status`:
+With the virtual environment still active, generate a restricted (`0600`) environment template at `~/.config/nuki-sesami/setup.env`, fill in your values, and run `setup` and `status`:
 
 ```bash
-nuki-sesami-admin env                                   # creates ~/.config/nuki-sesami/nuki-sesami.env (0600)
-${EDITOR:-nano} ~/.config/nuki-sesami/nuki-sesami.env   # fill in device ID, Bluetooth MAC, and passwords
-nuki-sesami-admin setup --verbose                       # auto-loads ~/.config/nuki-sesami/nuki-sesami.env
+nuki-sesami-admin env                             # creates ~/.config/nuki-sesami/setup.env (0600)
+${EDITOR:-nano} ~/.config/nuki-sesami/setup.env   # fill in device ID, Bluetooth MAC, and passwords
+nuki-sesami-admin setup --verbose                 # auto-loads ~/.config/nuki-sesami/setup.env
 nuki-sesami-admin status
 ```
 
@@ -130,7 +130,7 @@ What this does:
 
 - `nuki-sesami-admin env` pre-fills `NUKI_SESAMI_BLUE_MACADDR` automatically from `bluetoothctl list` when available (run `bluetoothctl list` manually if left blank).
 - `nuki-sesami-admin setup` writes `config.json`, `auth.json` (`0400`), and `clients.json` into `~/.config/nuki-sesami/`, then installs, enables, and restarts `nuki-sesami.service` and `nuki-sesami-bluez.service` running as your user (with `SupplementaryGroups=gpio` / `bluetooth`, `NoNewPrivileges=true`, and `PrivateTmp=true`).
-- To also enable the optional **Web UI**, make sure you installed `"nuki-sesami[web]"` in Step 1 and uncomment `NUKI_SESAMI_WEB=1`, `NUKI_SESAMI_WEB_USERNAME`, and `NUKI_SESAMI_WEB_PASSWORD` in `~/.config/nuki-sesami/nuki-sesami.env` before running `setup` (this also writes `web-auth.json` (`0400`) and installs `nuki-sesami-web.service` with no extra device groups).
+- To also enable the optional **Web UI**, make sure you installed `"nuki-sesami[web]"` in Step 1 and uncomment `NUKI_SESAMI_WEB=1`, `NUKI_SESAMI_WEB_USERNAME`, and `NUKI_SESAMI_WEB_PASSWORD` in `~/.config/nuki-sesami/setup.env` before running `setup` (this also writes `web-auth.json` (`0400`) and installs `nuki-sesami-web.service` with no extra device groups).
 - Pass `--dryrun` to test without modifying systemd, or run `nuki-sesami-admin remove` to stop, disable, and remove all installed services.
 
 ### 5. Pair Bluetooth smartphones *(optional)*
@@ -186,7 +186,7 @@ By default `nuki-sesami-web` binds to `127.0.0.1:8080` and requires HTTP Basic A
 
 - **Recommended (HTTPS)**: Put a TLS reverse proxy (e.g., Caddy or nginx) in front of `http://127.0.0.1:8080`, or expose it over a private VPN (Tailscale / WireGuard).
 - **Quick local test via SSH tunnel**: Run `ssh -L 8080:127.0.0.1:8080 <user>@<pi-host>` from your laptop and open `http://localhost:8080`.
-- **Trusted LAN access**: Set `NUKI_SESAMI_WEB_HOST='0.0.0.0'` in `~/.config/nuki-sesami/nuki-sesami.env`, re-run `nuki-sesami-admin setup`, and open `http://<pi-host>:8080`.
+- **Trusted LAN access**: Set `NUKI_SESAMI_WEB_HOST='0.0.0.0'` in `~/.config/nuki-sesami/setup.env`, re-run `nuki-sesami-admin setup`, and open `http://<pi-host>:8080`.
 
 **HTTP / SSE endpoints:**
 
@@ -234,7 +234,7 @@ The package installs the following commands:
 
 1. Explicit CLI flags (run `nuki-sesami-admin --help` for the full list)
 2. Exported shell environment variables (`NUKI_SESAMI_*`)
-3. Env file (`~/.config/nuki-sesami/nuki-sesami.env` by default; override with `-e`/`--env-file` or disable with `--no-env-file`)
+3. Env file (`~/.config/nuki-sesami/setup.env` by default; override with `-e`/`--env-file` or disable with `--no-env-file`)
 4. Built-in defaults
 
 Passwords are always read from environment variables (`NUKI_SESAMI_PASSWORD`, and `NUKI_SESAMI_WEB_PASSWORD` when `--web` is enabled) rather than CLI flags so they are not exposed in process listings.
@@ -278,7 +278,7 @@ All relay outputs are **active-low** (matching the Waveshare RPi Relay Board) an
 - **Config directory** (`-c` / `--cpath`):
   - Regular user (including inside a virtual environment): `~/.config/nuki-sesami` (respects `$XDG_CONFIG_HOME`)
   - Root (`euid == 0`): `/etc/nuki-sesami`
-  - Contains `nuki-sesami.env` (`0600`), `config.json` (`0640`), `auth.json` (`0400`), `clients.json` (`0640`), and optionally `web-auth.json` (`0400`).
+  - Contains `setup.env` (`0600`), `config.json` (`0640`), `auth.json` (`0400`), `clients.json` (`0640`), and optionally `web-auth.json` (`0400`).
 - **Systemd units**: `/etc/systemd/system/nuki-sesami.service`, `/etc/systemd/system/nuki-sesami-bluez.service`, and optionally `/etc/systemd/system/nuki-sesami-web.service` (running as your non-root user with least-privilege `SupplementaryGroups`, overridable via `--service-user` / `--service-group`).
 - **Logging**: Services log to `stdout`/`journald` only (`journalctl -u 'nuki-sesami*' -f`), avoiding duplicate SD-card writes. Pass `--log-dir <path>` to any command to also write rotating log files (1 MB × 10 backups).
 
