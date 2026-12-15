@@ -254,7 +254,7 @@ Directions below are from the perspective of the `nuki-sesami` / `nuki-sesami-bl
 
 - **Status notification** (server → client, pushed on state change and every 3 seconds):
   ```json
-  {"jsonrpc": "2.0", "method": "status", "params": {"nuki": {"lock": 1, "doorsensor": 2}, "door": {"state": 0, "mode": 0}, "relay": {"openclose": true, "openhold": false, "opendoor": false}, "version": "2.4.0"}}
+  {"jsonrpc": "2.0", "method": "status", "params": {"nuki": {"lock": 1, "doorsensor": 2}, "door": {"state": 0, "mode": 0}, "relay": {"openclose": true, "openhold": false, "opendoor": false}, "version": "3.0.0"}}
   ```
 - **Door request** (client → server):
   ```json
