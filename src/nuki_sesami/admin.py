@@ -33,17 +33,17 @@ ENV_TEMPLATE = """# Nuki Sesami environment configuration
 # Loaded automatically by `nuki-sesami-admin setup` (override with -e/--env-file
 # or disable with --no-env-file).
 
-# --- Required ---
+# --- Nuki lock ---
 NUKI_SESAMI_DEVICE=''
-NUKI_SESAMI_BLUE_MACADDR='{blue_macaddr}'
-NUKI_SESAMI_USERNAME='sesami'
-NUKI_SESAMI_PASSWORD=''
 
 # --- MQTT broker ---
+NUKI_SESAMI_USERNAME='sesami'
+NUKI_SESAMI_PASSWORD=''
 # NUKI_SESAMI_HOST='localhost'
 # NUKI_SESAMI_PORT=1883
 
 # --- Bluetooth ---
+NUKI_SESAMI_BLUE_MACADDR='{blue_macaddr}'
 # NUKI_SESAMI_BLUE_CHANNEL=4
 # NUKI_SESAMI_BLUE_BACKLOG=10
 
