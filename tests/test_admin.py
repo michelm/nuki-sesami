@@ -10,10 +10,16 @@ import pytest
 
 from nuki_sesami.admin import (
     auth_file_create,
+    build_parser,
     clients_file_create,
     config_file_create,
+    detect_bluetooth_macaddr,
+    env_file_create,
+    load_env_file,
+    parse_env_file,
     services_create,
     services_remove,
+    services_status,
     systemd_service_create,
     systemd_service_remove,
     web_auth_file_create,
@@ -67,7 +73,10 @@ def test_config_file_create_creates_and_overwrites(tmp_path):
 def test_config_file_create_missing_args(tmp_path):
     logger = logging.getLogger("test-admin")
 
-    with pytest.raises(SesamiArgError):
+    with (
+        patch.dict(os.environ, {"NUKI_SESAMI_DEVICE": ""}, clear=False),
+        pytest.raises(SesamiEnvError, match="NUKI_SESAMI_DEVICE"),
+    ):
         config_file_create(logger, str(tmp_path), _make_setup_args(device=None))
 
     with pytest.raises(SesamiArgError):
@@ -350,6 +359,19 @@ def test_services_create_uses_password_env_var(tmp_path):
     assert mock_service_create.call_count == 2
 
 
+def test_services_create_requires_device_env_var(tmp_path):
+    logger = logging.getLogger("test-admin")
+    args = _make_setup_args(device=None, username="sesami", dryrun=True)
+
+    with (
+        patch.dict(os.environ, {"NUKI_SESAMI_DEVICE": "", "NUKI_SESAMI_PASSWORD": "secret"}, clear=False),
+        pytest.raises(SesamiEnvError, match="NUKI_SESAMI_DEVICE"),
+    ):
+        services_create(logger, str(tmp_path), args)
+
+    assert list(tmp_path.iterdir()) == []
+
+
 def test_services_create_requires_password_env_var(tmp_path):
     logger = logging.getLogger("test-admin")
     args = _make_setup_args(username="sesami", dryrun=True)
@@ -359,6 +381,49 @@ def test_services_create_requires_password_env_var(tmp_path):
         pytest.raises(SesamiEnvError, match="NUKI_SESAMI_PASSWORD"),
     ):
         services_create(logger, str(tmp_path), args)
+
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_services_create_with_web_requires_web_password_env_var(tmp_path):
+    logger = logging.getLogger("test-admin")
+    args = _make_setup_args(username="sesami", dryrun=True, web=True, web_username=None)
+
+    with (
+        patch.dict(os.environ, {"NUKI_SESAMI_PASSWORD": "secret", "NUKI_SESAMI_WEB_PASSWORD": ""}, clear=False),
+        pytest.raises(SesamiEnvError, match="NUKI_SESAMI_WEB_PASSWORD"),
+    ):
+        services_create(logger, str(tmp_path), args)
+
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_env_file_create_and_force_guard(tmp_path):
+    logger = logging.getLogger("test-admin")
+    env_file = tmp_path / "nested" / "nuki-sesami.env"
+
+    with patch("nuki_sesami.admin.detect_bluetooth_macaddr", return_value="B8:27:EB:B9:2A:F0"):
+        created = env_file_create(logger, str(env_file))
+    assert created == str(env_file)
+    assert stat.S_IMODE(env_file.stat().st_mode) == (stat.S_IRUSR | stat.S_IWUSR)
+    content = env_file.read_text()
+    assert "NUKI_SESAMI_DEVICE=''" in content
+    assert "NUKI_SESAMI_BLUE_MACADDR='B8:27:EB:B9:2A:F0'" in content
+    assert "NUKI_SESAMI_PASSWORD=''" in content
+    assert "NUKI_SESAMI_WEB_PASSWORD=''" in content
+    assert "NUKI_SESAMI_VENV" not in content
+    assert "NUKI_SESAMI_VERSION" not in content
+    assert "NUKI_SESAMI_PKG" not in content
+
+    with pytest.raises(FileExistsError, match="--force"):
+        env_file_create(logger, str(env_file))
+
+    env_file.write_text("custom")
+    with patch("nuki_sesami.admin.detect_bluetooth_macaddr", return_value=None):
+        env_file_create(logger, str(env_file), force=True)
+    updated = env_file.read_text()
+    assert "NUKI_SESAMI_BLUE_MACADDR=''" in updated
+    assert stat.S_IMODE(env_file.stat().st_mode) == (stat.S_IRUSR | stat.S_IWUSR)
 
 
 def test_web_auth_file_create(tmp_path):
@@ -407,3 +472,175 @@ def test_services_create_with_web(tmp_path):
     assert loaded.verify("admin", "web-env-secret") is True
     assert mock_service_create.call_count == 3
     mock_service_create.assert_any_call(logger, str(tmp_path), "nuki-sesami-web", True)
+
+
+def test_build_parser_reads_env_vars_and_allows_cli_override():
+    env = {
+        "NUKI_SESAMI_CPATH": "/etc/custom-sesami",
+        "NUKI_SESAMI_DEVICE": "AABBCCDD",
+        "NUKI_SESAMI_HOST": "mqtt.local",
+        "NUKI_SESAMI_PORT": "1884",
+        "NUKI_SESAMI_USERNAME": "sesami",
+        "NUKI_SESAMI_BLUE_MACADDR": "AA:BB:CC:DD:EE:FF",
+        "NUKI_SESAMI_BLUE_CHANNEL": "7",
+        "NUKI_SESAMI_BLUE_BACKLOG": "5",
+        "NUKI_SESAMI_GPIO_PUSHBUTTON": "3",
+        "NUKI_SESAMI_GPIO_OPENDOOR": "27",
+        "NUKI_SESAMI_GPIO_OPENHOLD": "19",
+        "NUKI_SESAMI_GPIO_OPENCLOSE": "16",
+        "NUKI_SESAMI_PUSHBUTTON": "toggle",
+        "NUKI_SESAMI_DOOR_OPEN_TIME": "30",
+        "NUKI_SESAMI_DOOR_CLOSE_TIME": "8",
+        "NUKI_SESAMI_LOCK_UNLATCH_TIME": "6",
+        "NUKI_SESAMI_WEB": "true",
+        "NUKI_SESAMI_WEB_HOST": "0.0.0.0",
+        "NUKI_SESAMI_WEB_PORT": "9090",
+        "NUKI_SESAMI_WEB_USERNAME": "webadmin",
+    }
+    with patch.dict(os.environ, env, clear=True):
+        parser = build_parser("3.0.0")
+        args = parser.parse_args(["setup"])
+        assert args.cpath == "/etc/custom-sesami"
+        assert args.device == "AABBCCDD"
+        assert args.host == "mqtt.local"
+        assert args.port == 1884
+        assert args.username == "sesami"
+        assert args.blue_macaddr == "AA:BB:CC:DD:EE:FF"
+        assert args.blue_channel == 7
+        assert args.blue_backlog == 5
+        assert args.gpio_pushbutton == 3
+        assert args.gpio_opendoor == 27
+        assert args.gpio_openhold == 19
+        assert args.gpio_openclose == 16
+        assert args.pushbutton == "toggle"
+        assert args.door_open_time == 30
+        assert args.door_close_time == 8
+        assert args.lock_unlatch_time == 6
+        assert args.web is True
+        assert args.web_host == "0.0.0.0"
+        assert args.web_port == 9090
+        assert args.web_username == "webadmin"
+
+        overridden = parser.parse_args(["setup", "-H", "override.local", "--no-web", "--web-port", "8081"])
+        assert overridden.host == "override.local"
+        assert overridden.web is False
+        assert overridden.web_port == 8081
+
+
+def test_build_parser_rejects_invalid_int_env_var():
+    with (
+        patch.dict(os.environ, {"NUKI_SESAMI_PORT": "not-a-number"}, clear=True),
+        pytest.raises(ValueError, match="NUKI_SESAMI_PORT"),
+    ):
+        build_parser("3.0.0")
+
+
+def test_services_status():
+    logger = logging.getLogger("test-admin")
+    with (
+        patch("os.geteuid", return_value=1000),
+        patch("os.path.exists", return_value=False),
+        patch("nuki_sesami.admin.run") as mock_run,
+    ):
+        services_status(logger, dryrun=True)
+
+    mock_run.assert_called_once_with(
+        ["sudo", "systemctl", "status", "--no-pager", "nuki-sesami", "nuki-sesami-bluez"],
+        logger,
+        check=False,
+        dryrun=True,
+    )
+
+    with (
+        patch("os.geteuid", return_value=0),
+        patch("os.path.exists", return_value=True),
+        patch("nuki_sesami.admin.run") as mock_run,
+    ):
+        services_status(logger, dryrun=False)
+
+    mock_run.assert_called_once_with(
+        ["systemctl", "status", "--no-pager", "nuki-sesami", "nuki-sesami-bluez", "nuki-sesami-web"],
+        logger,
+        check=False,
+        dryrun=False,
+    )
+
+
+def test_build_parser_env_action():
+    parser = build_parser("3.0.0")
+    args = parser.parse_args(["env", "--env-file", "/tmp/custom.env", "--force"])
+    assert args.action == "env"
+    assert args.env_file == "/tmp/custom.env"
+    assert args.force is True
+
+    setup_args = parser.parse_args(["setup", "--no-env-file"])
+    assert setup_args.no_env_file is True
+
+
+def test_parse_and_load_env_file(tmp_path):
+    env_file = tmp_path / "nuki-sesami.env"
+    env_file.write_text(
+        "# comment\n"
+        "\n"
+        "NUKI_SESAMI_DEVICE='3807B7EC'\n"
+        'export NUKI_SESAMI_PASSWORD="p@ss#word=1\\"2"\n'
+        "NUKI_SESAMI_PORT=1884 # inline comment\n"
+        "NUKI_SESAMI_HOST=raspi-door\n"
+    )
+    os.chmod(env_file, stat.S_IRUSR | stat.S_IWUSR)
+
+    parsed = parse_env_file(str(env_file))
+    assert parsed == {
+        "NUKI_SESAMI_DEVICE": "3807B7EC",
+        "NUKI_SESAMI_PASSWORD": 'p@ss#word=1"2',
+        "NUKI_SESAMI_PORT": "1884",
+        "NUKI_SESAMI_HOST": "raspi-door",
+    }
+
+    with patch.dict(os.environ, {"NUKI_SESAMI_HOST": "shell-override"}, clear=True):
+        loaded_path, loose = load_env_file(str(env_file), required=True)
+        assert loaded_path == str(env_file)
+        assert loose is False
+        assert os.environ["NUKI_SESAMI_DEVICE"] == "3807B7EC"
+        assert os.environ["NUKI_SESAMI_PASSWORD"] == 'p@ss#word=1"2'
+        # Already-exported shell env var takes precedence
+        assert os.environ["NUKI_SESAMI_HOST"] == "shell-override"
+
+    os.chmod(env_file, stat.S_IRUSR | stat.S_IWUSR | stat.S_IROTH)
+    with patch.dict(os.environ, {}, clear=True):
+        _, loose = load_env_file(str(env_file), required=True)
+        assert loose is True
+
+    missing = str(tmp_path / "missing.env")
+    assert load_env_file(missing, required=False) == (None, False)
+    with pytest.raises(FileNotFoundError, match=r"missing\.env"):
+        load_env_file(missing, required=True)
+
+
+def test_detect_bluetooth_macaddr():
+    output = "Controller 11:22:33:44:55:66 secondary\nController b8:27:eb:b9:2a:f0 raspi-door [default]\n"
+    completed = subprocess.CompletedProcess(["bluetoothctl", "list"], 0, stdout=output, stderr="")
+    with (
+        patch("shutil.which", return_value="/usr/bin/bluetoothctl"),
+        patch("subprocess.run", return_value=completed),
+    ):
+        assert detect_bluetooth_macaddr() == "B8:27:EB:B9:2A:F0"
+
+    no_default = subprocess.CompletedProcess(
+        ["bluetoothctl", "list"], 0, stdout="Controller 11:22:33:44:55:66 adapter0\n", stderr=""
+    )
+    with (
+        patch("shutil.which", return_value="/usr/bin/bluetoothctl"),
+        patch("subprocess.run", return_value=no_default),
+    ):
+        assert detect_bluetooth_macaddr() == "11:22:33:44:55:66"
+
+    with patch("shutil.which", return_value=None):
+        assert detect_bluetooth_macaddr() is None
+
+    failed = subprocess.CompletedProcess(["bluetoothctl", "list"], 1, stdout="", stderr="err")
+    with (
+        patch("shutil.which", return_value="/usr/bin/bluetoothctl"),
+        patch("subprocess.run", return_value=failed),
+    ):
+        assert detect_bluetooth_macaddr() is None

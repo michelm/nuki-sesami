@@ -80,50 +80,38 @@ Where `<DEVID>` is the hexadecimal Nuki device ID (e.g., `3807B7EC`), found in t
 
 ### 4. Configure and start Nuki Sesami services
 
-Find the Raspberry Pi's Bluetooth adapter MAC address (needed for `-m` / `NUKI_SESAMI_BLUE_MACADDR`):
+With your virtual environment activated, generate a restricted (`0600`) environment template at `~/.config/nuki-sesami.env`, edit it with your device ID, Bluetooth adapter MAC (pre-filled automatically from `bluetoothctl list` when available), and passwords, then run `nuki-sesami-admin setup` and `nuki-sesami-admin status`:
 
 ```bash
-bluetoothctl list
+source "$HOME/nuki-sesami/bin/activate"
+pip install --upgrade nuki-sesami          # or: pip install --upgrade "nuki-sesami[web]"
+nuki-sesami-admin env                      # creates ~/.config/nuki-sesami.env (0600)
+bluetoothctl list                          # verify/copy adapter MAC if not pre-filled
+${EDITOR:-nano} ~/.config/nuki-sesami.env
+nuki-sesami-admin setup --verbose          # auto-loads ~/.config/nuki-sesami.env
+nuki-sesami-admin status
 ```
 
-Then either run the provided [setup-nuki-sesami.sh](https://github.com/michelm/nuki-sesami/blob/main/setup-nuki-sesami.sh) script or invoke `nuki-sesami-admin setup` directly.
+To enable the optional web UI (`nuki-sesami-web`, requires `pip install --upgrade "nuki-sesami[web]"`), uncomment `NUKI_SESAMI_WEB=1`, `NUKI_SESAMI_WEB_USERNAME`, and `NUKI_SESAMI_WEB_PASSWORD` in `~/.config/nuki-sesami.env` before running `nuki-sesami-admin setup`.
 
-**Option A — Helper script ([setup-nuki-sesami.sh](https://github.com/michelm/nuki-sesami/blob/main/setup-nuki-sesami.sh)):**
-
-Set `NUKI_SESAMI_PASSWORD` (required) and any overrides via environment variables before running the script:
+**Upgrading later** reuses your existing virtual environment and `~/.config/nuki-sesami.env`:
 
 ```bash
-export NUKI_SESAMI_DEVICE='3807B7EC'
-export NUKI_SESAMI_HOST='raspi-door'
-export NUKI_SESAMI_BLUE_MACADDR='B8:27:EB:B9:2A:F0'
-export NUKI_SESAMI_USERNAME='sesami'
-export NUKI_SESAMI_PASSWORD='<sesami-password>'
-export NUKI_SESAMI_PUSHBUTTON='openhold'
-./setup-nuki-sesami.sh
+source "$HOME/nuki-sesami/bin/activate"
+pip install --upgrade nuki-sesami          # or: pip install --upgrade "nuki-sesami[web]"
+nuki-sesami-admin setup
+nuki-sesami-admin status
 ```
 
-The script creates a fresh virtual environment (`$HOME/nuki-sesami` by default, or `$HOME/nuki-sesami-<version>` when `NUKI_SESAMI_VERSION` is set), installs `nuki-sesami` from PyPI (or a local wheel via `NUKI_SESAMI_VERSION` / `NUKI_SESAMI_PKG`), runs `nuki-sesami-admin setup` passing the MQTT password via environment variable, and verifies both systemd services. Additional environment variables supported by the script: `NUKI_SESAMI_BLUE_CHANNEL`, `NUKI_SESAMI_BLUE_BACKLOG`, `NUKI_SESAMI_DOOR_OPEN_TIME`, `NUKI_SESAMI_DOOR_CLOSE_TIME`, `NUKI_SESAMI_LOCK_UNLATCH_TIME`, `NUKI_SESAMI_VENV`, `NUKI_SESAMI_VERSION`, and `NUKI_SESAMI_PKG`.
+**Precedence and direct CLI invocation:**
 
-**Option B — Direct `nuki-sesami-admin setup`:**
-
-```bash
-NUKI_SESAMI_PASSWORD='<sesami-password>' nuki-sesami-admin setup \
-    -d 3807B7EC \
-    -H raspi-door \
-    -m B8:27:EB:B9:2A:F0 \
-    -b 4 \
-    -n 10 \
-    -U sesami \
-    -B openhold \
-    --verbose
-```
-
-To also install and enable the optional web interface (`nuki-sesami-web`, requires `pip3 install "nuki-sesami[web]"`), add `--web` and web UI credentials:
+`nuki-sesami-admin` resolves settings in order: **CLI flags > exported shell env vars > env file (`~/.config/nuki-sesami.env`, override with `-e`/`--env-file` or disable with `--no-env-file`) > defaults**. Run `nuki-sesami-admin --help` for the full list of options.
 
 ```bash
+# Example: one-off setup without an env file (including optional web UI)
 NUKI_SESAMI_PASSWORD='<sesami-password>' \
 NUKI_SESAMI_WEB_PASSWORD='<web-password>' \
-nuki-sesami-admin setup \
+nuki-sesami-admin setup --no-env-file \
     -d 3807B7EC \
     -H raspi-door \
     -m B8:27:EB:B9:2A:F0 \
@@ -138,7 +126,7 @@ nuki-sesami-admin setup \
     --verbose
 ```
 
-`nuki-sesami-admin setup` atomically writes `config.json`, `auth.json` (mode `0400`), and `clients.json`, installs `/etc/systemd/system/nuki-sesami.service` and `/etc/systemd/system/nuki-sesami-bluez.service`, runs `systemctl daemon-reload`, enables the units, and restarts them. When `--web` is passed, it also writes `web-auth.json` (mode `0400`, salted `scrypt` hash) and installs `/etc/systemd/system/nuki-sesami-web.service` (binding to `127.0.0.1:8080` by default for use behind a TLS reverse proxy or VPN). Pass `--dryrun` to test without modifying systemd, or run `nuki-sesami-admin remove` to stop, disable, and remove all installed services.
+`nuki-sesami-admin setup` validates required environment variables (`NUKI_SESAMI_DEVICE` / `-d`, `NUKI_SESAMI_PASSWORD`, and `NUKI_SESAMI_WEB_PASSWORD` when `--web` is enabled) via `SesamiEnvError`, atomically writes `config.json`, `auth.json` (mode `0400`), and `clients.json`, installs `/etc/systemd/system/nuki-sesami.service` and `/etc/systemd/system/nuki-sesami-bluez.service`, runs `systemctl daemon-reload`, enables the units, and restarts them. When `--web` is enabled, it also writes `web-auth.json` (mode `0400`, salted `scrypt` hash) and installs `/etc/systemd/system/nuki-sesami-web.service` (binding to `127.0.0.1:8080` by default for use behind a TLS reverse proxy or VPN). Pass `--dryrun` to test without modifying systemd, run `nuki-sesami-admin status` to inspect installed services, or run `nuki-sesami-admin remove` to stop, disable, and remove all installed services.
 
 ### 5. Pair Bluetooth smartphones *(optional)*
 
@@ -190,7 +178,7 @@ The package installs following commands:
 | `nuki-sesami` | Main electric door controller daemon (GPIO + MQTT) |
 | `nuki-sesami-bluez` | Bluetooth RFCOMM-to-MQTT bridge for the smartphone app |
 | `nuki-sesami-web` | *(Optional)* Web UI (HTTP + SSE-to-MQTT) for door control and live status |
-| `nuki-sesami-admin` | `setup` or `remove` configuration files and systemd units |
+| `nuki-sesami-admin` | `setup`, `status`, `remove` systemd units, or generate `env` template |
 | `nuki-sesami-bluetest` | Bluetooth test client mimicking the smartphone app |
 
 ### Default GPIO pins and timers
