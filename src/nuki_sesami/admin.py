@@ -1,8 +1,10 @@
 import argparse
+import grp
 import importlib.metadata
 import json
 import logging
 import os
+import pwd
 import re
 import shutil
 import stat
@@ -14,7 +16,7 @@ from logging import Logger
 from nuki_sesami.error import SesamiArgError, SesamiEnvError
 from nuki_sesami.mosquitto import mosquitto_setup
 from nuki_sesami.state import PushbuttonLogic
-from nuki_sesami.util import get_config_path, get_prefix, getlogger, run
+from nuki_sesami.util import get_config_path, get_logger, run
 from nuki_sesami.web.auth import create_web_auth_record
 
 SYSTEMD_UNIT_DIR = "/etc/systemd/system"
@@ -22,7 +24,7 @@ LEGACY_SYSTEMD_UNIT_DIR = "/lib/systemd/system"
 DEVICE_ENV = "NUKI_SESAMI_DEVICE"
 MQTT_AUTH_ENV = "NUKI_SESAMI_PASSWORD"
 WEB_AUTH_ENV = "NUKI_SESAMI_WEB_PASSWORD"
-DEFAULT_ENV_FILE = "~/.config/nuki-sesami.env"
+DEFAULT_ENV_FILE = "~/.config/nuki-sesami/nuki-sesami.env"
 BLUETOOTH_MAC_RE = re.compile(r"^Controller\s+([0-9A-Fa-f]{2}(?::[0-9A-Fa-f]{2}){5})\b")
 MIN_QUOTED_LEN = 2
 
@@ -64,8 +66,10 @@ NUKI_SESAMI_BLUE_MACADDR='{blue_macaddr}'
 # NUKI_SESAMI_WEB_USERNAME='admin'
 # NUKI_SESAMI_WEB_PASSWORD=''
 
-# --- Optional paths ---
-# NUKI_SESAMI_CPATH='/etc/nuki-sesami'
+# --- Optional paths & service identity ---
+# NUKI_SESAMI_CPATH='~/.config/nuki-sesami'
+# NUKI_SESAMI_SERVICE_USER=''
+# NUKI_SESAMI_SERVICE_GROUP=''
 """
 
 SYSTEMD_TEMPLATE = """[Unit]
@@ -76,12 +80,16 @@ StartLimitIntervalSec=0
 
 [Service]
 Type=simple
-Restart=always
+User={user}
+Group={group}
+{supplementary_groups_line}Restart=always
 RestartSec=1
 ExecStart={prog} -c {cpath}
 StandardError=journal
 StandardOutput=journal
 StandardInput=null
+NoNewPrivileges=true
+PrivateTmp=true
 
 [Install]
 WantedBy=multi-user.target
@@ -92,18 +100,27 @@ SYSTEMD_UNITS = {
         "description": "Electric door controller using a Nuki 3.0 pro smart lock",
         "after": "network.target mosquitto.service",
         "wants": "network.target",
+        "supplementary_groups": "gpio",
     },
     "nuki-sesami-bluez": {
         "description": "Receives commands from Smartphones and forwards them to nuki-sesami",
         "after": "network.target mosquitto.service bluetooth.target",
         "wants": "network.target bluetooth.target",
+        "supplementary_groups": "bluetooth",
     },
     "nuki-sesami-web": {
         "description": "Web user interface for nuki-sesami electric door controller",
         "after": "network.target mosquitto.service",
         "wants": "network.target",
+        "supplementary_groups": "",
     },
 }
+
+
+def _default_service_user_group() -> tuple[str, str]:
+    pw = pwd.getpwuid(os.geteuid())
+    gr = grp.getgrgid(pw.pw_gid)
+    return pw.pw_name, gr.gr_name
 
 
 def _env_str(name: str, default: str | None = None) -> str | None:
@@ -350,7 +367,15 @@ def clients_file_create(logger: Logger, cpath: str) -> None:
     logger.info("created '%s'", fname)
 
 
-def systemd_service_create(logger: Logger, cpath: str, name: str, dryrun: bool) -> None:
+def systemd_service_create(
+    logger: Logger,
+    cpath: str,
+    name: str,
+    dryrun: bool,
+    *,
+    service_user: str | None = None,
+    service_group: str | None = None,
+) -> None:
     """Create and start a systemd service for nuki-sesami.
 
     Creates the systemd service file, reloads the systemd daemon and
@@ -358,18 +383,27 @@ def systemd_service_create(logger: Logger, cpath: str, name: str, dryrun: bool) 
 
     Arguments:
     * logger: Logger, the logger
-    * cpath: str, the configuration path; e.g. '/etc/nuki-sesami'
+    * cpath: str, the configuration path; e.g. '/home/pi/.config/nuki-sesami'
     * name: str, the service name
     * dryrun: bool, if True, the service is not created
+    * service_user: Linux user to run the systemd service as (defaults to current user)
+    * service_group: Linux group to run the systemd service as (defaults to current primary group)
     """
     prog = shutil.which(name)
     if not prog:
         logger.error("failed to detect '%s' binary", name)
         sys.exit(1)
 
+    default_user, default_group = _default_service_user_group()
+    user = service_user or default_user
+    group = service_group or default_group
+    resolved_cpath = os.path.abspath(os.path.expanduser(cpath))
+
     dst = f"{SYSTEMD_UNIT_DIR}/{name}.service"
     systemctl = ["systemctl"] if os.geteuid() == 0 else ["sudo", "systemctl"]
     unit = SYSTEMD_UNITS[name]
+    supp_groups = unit["supplementary_groups"]
+    supplementary_groups_line = f"SupplementaryGroups={supp_groups}\n" if supp_groups else ""
 
     try:
         if dryrun:
@@ -379,8 +413,11 @@ def systemd_service_create(logger: Logger, cpath: str, name: str, dryrun: bool) 
                 description=unit["description"],
                 after=unit["after"],
                 wants=unit["wants"],
+                user=user,
+                group=group,
+                supplementary_groups_line=supplementary_groups_line,
                 prog=_systemd_quote(prog),
-                cpath=_systemd_quote(cpath),
+                cpath=_systemd_quote(resolved_cpath),
             )
             with tempfile.NamedTemporaryFile(mode="w", prefix=f"{name}.", suffix=".service") as f:
                 f.write(content)
@@ -403,7 +440,7 @@ def services_create(logger: Logger, cpath: str, args: argparse.Namespace) -> Non
 
     Arguments:
     * logger: Logger, the logger
-    * cpath: str, the configuration path; e.g. '/etc/nuki-sesami'
+    * cpath: str, the configuration path; e.g. '/home/pi/.config/nuki-sesami'
     * args: argparse.Namespace, the command line arguments
     """
     device = getattr(args, "device", None) or os.environ.get(DEVICE_ENV)
@@ -423,14 +460,23 @@ def services_create(logger: Logger, cpath: str, args: argparse.Namespace) -> Non
         if not web_username:
             raise SesamiArgError(["--web-username"])
 
+    service_user = getattr(args, "service_user", None)
+    service_group = getattr(args, "service_group", None)
+
     config_file_create(logger, cpath, args)
     auth_file_create(logger, cpath, args.username, password)
     clients_file_create(logger, cpath)
-    systemd_service_create(logger, cpath, "nuki-sesami", args.dryrun)
-    systemd_service_create(logger, cpath, "nuki-sesami-bluez", args.dryrun)
+    systemd_service_create(
+        logger, cpath, "nuki-sesami", args.dryrun, service_user=service_user, service_group=service_group
+    )
+    systemd_service_create(
+        logger, cpath, "nuki-sesami-bluez", args.dryrun, service_user=service_user, service_group=service_group
+    )
     if web_enabled:
         web_auth_file_create(logger, cpath, web_username, web_password)
-        systemd_service_create(logger, cpath, "nuki-sesami-web", args.dryrun)
+        systemd_service_create(
+            logger, cpath, "nuki-sesami-web", args.dryrun, service_user=service_user, service_group=service_group
+        )
 
 
 def systemd_service_remove(logger: Logger, systemctl: list[str], name: str, dryrun: bool) -> None:
@@ -489,7 +535,7 @@ def build_parser(version: str) -> argparse.ArgumentParser:
     )
     parser.add_argument(
         "--no-env-file",
-        help="do not load ~/.config/nuki-sesami.env automatically",
+        help="do not load ~/.config/nuki-sesami/nuki-sesami.env automatically",
         action="store_true",
     )
     parser.add_argument(
@@ -500,9 +546,27 @@ def build_parser(version: str) -> argparse.ArgumentParser:
     parser.add_argument(
         "-c",
         "--cpath",
-        help="configuration path; e.g. '/etc/nuki-sesami' or '~/.config/nuki-sesami' (env: NUKI_SESAMI_CPATH)",
+        help="configuration directory; defaults to ~/.config/nuki-sesami (env: NUKI_SESAMI_CPATH)",
         type=str,
         default=_env_str("NUKI_SESAMI_CPATH"),
+    )
+    parser.add_argument(
+        "--log-dir",
+        help="optional directory for rotating setup log file (omit for stdout only)",
+        type=str,
+        default=None,
+    )
+    parser.add_argument(
+        "--service-user",
+        help="Linux user for systemd services; defaults to current user (env: NUKI_SESAMI_SERVICE_USER)",
+        type=str,
+        default=_env_str("NUKI_SESAMI_SERVICE_USER"),
+    )
+    parser.add_argument(
+        "--service-group",
+        help="Linux group for systemd services; defaults to current primary group (env: NUKI_SESAMI_SERVICE_GROUP)",
+        type=str,
+        default=_env_str("NUKI_SESAMI_SERVICE_GROUP"),
     )
     parser.add_argument(
         "-d",
@@ -658,14 +722,10 @@ def main():
     parser = build_parser(version)
 
     args = parser.parse_args()
-    prefix = get_prefix()
-    cpath = args.cpath or get_config_path()
-    logpath = os.path.join(prefix, "var/log/nuki-sesami-setup")
+    cpath = os.path.expanduser(args.cpath) if args.cpath else get_config_path()
+    logpath = os.path.expanduser(args.log_dir) if args.log_dir else None
 
-    if not os.path.exists(logpath):
-        os.makedirs(logpath)
-
-    logger = getlogger("nuki-sesami-setup", logpath, level=logging.DEBUG if args.verbose else logging.INFO)
+    logger = get_logger("nuki-sesami-setup", logpath, level=logging.DEBUG if args.verbose else logging.INFO)
     if loaded_env_file:
         logger.info("loaded environment from '%s'", loaded_env_file)
         if loose_env_perms:

@@ -18,7 +18,7 @@ from aiohttp import web
 from nuki_sesami.config import SesamiConfig, get_config
 from nuki_sesami.lock import NukiDoorsensorState, NukiLockState
 from nuki_sesami.state import DoorMode, DoorRequestState, DoorState
-from nuki_sesami.util import get_config_path, get_prefix, getlogger, mqtt_payload_decode, mqtt_retry_loop
+from nuki_sesami.util import get_config_path, get_logger, mqtt_payload_decode, mqtt_retry_loop
 from nuki_sesami.web.auth import WebAuthConfig, load_web_auth, parse_basic_auth_header
 
 if TYPE_CHECKING:
@@ -485,11 +485,16 @@ def main() -> None:
         description="Web user interface for controlling and monitoring the Nuki Sesami electric door",
         formatter_class=argparse.ArgumentDefaultsHelpFormatter,
     )
-    parser.add_argument("-p", "--prefix", help="runtime system root; e.g. '~/.local' or '/'", type=str, default=None)
     parser.add_argument(
         "-c",
         "--cpath",
-        help="configuration path; e.g. '/etc/nuki-sesami' or '~/.config/nuki-sesami'",
+        help="configuration directory; defaults to ~/.config/nuki-sesami (or /etc/nuki-sesami as root)",
+        type=str,
+        default=None,
+    )
+    parser.add_argument(
+        "--log-dir",
+        help="optional directory for rotating log files (omit for stdout/journald only)",
         type=str,
         default=None,
     )
@@ -504,12 +509,10 @@ def main() -> None:
         print(version)  # noqa: T201
         sys.exit(0)
 
-    prefix = args.prefix or get_prefix()
-    cpath = args.cpath or get_config_path()
-    logpath = os.path.join(prefix, "var/log/nuki-sesami-web")
-    os.makedirs(logpath, exist_ok=True)
+    cpath = os.path.expanduser(args.cpath) if args.cpath else get_config_path()
+    logpath = os.path.expanduser(args.log_dir) if args.log_dir else None
 
-    logger = getlogger("nuki-sesami-web", logpath, level=logging.DEBUG if args.verbose else logging.INFO)
+    logger = get_logger("nuki-sesami-web", logpath, level=logging.DEBUG if args.verbose else logging.INFO)
     config = get_config(cpath)
     auth = load_web_auth(cpath)
 
@@ -517,8 +520,8 @@ def main() -> None:
     port = args.port or config.web_port
 
     logger.info("version          : %s", version)
-    logger.info("prefix           : %s", prefix)
     logger.info("config-path      : %s", cpath)
+    logger.info("log-dir          : %s", logpath or "stdout/journald")
     logger.info("nuki.device      : %s", config.nuki_device)
     logger.info("mqtt.host        : %s", config.mqtt_host)
     logger.info("mqtt.port        : %i", config.mqtt_port)

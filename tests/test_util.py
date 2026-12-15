@@ -6,31 +6,54 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
-from nuki_sesami.util import get_config_path, get_prefix, getlogger, is_virtual_env, mqtt_payload_decode, run
+from nuki_sesami.util import (
+    get_config_path,
+    get_log_dir,
+    get_logger,
+    is_running_under_systemd,
+    is_virtual_env,
+    mqtt_payload_decode,
+    run,
+)
 
 
 def test_is_virtual_env():
     assert is_virtual_env() == (sys.prefix != sys.base_prefix)
 
 
-def test_get_prefix():
-    prefix = get_prefix()
-    if os.geteuid() == 0:
-        assert prefix == "/"
-    elif is_virtual_env():
-        assert prefix == sys.prefix
-    else:
-        assert prefix == os.path.join(os.path.expanduser("~"), ".local")
+def test_is_running_under_systemd():
+    with patch.dict(os.environ, {}, clear=True):
+        assert is_running_under_systemd() is False
+    with patch.dict(os.environ, {"INVOCATION_ID": "abc123"}, clear=True):
+        assert is_running_under_systemd() is True
 
 
-def test_get_config_path():
-    path = get_config_path()
-    if os.geteuid() == 0:
-        assert path == "/etc/nuki-sesami"
-    elif is_virtual_env():
-        assert path == os.path.join(sys.prefix, "etc", "nuki-sesami")
-    else:
-        assert path == os.path.join(os.path.expanduser("~"), ".config", "nuki-sesami")
+def test_get_config_path_decoupled_from_venv():
+    with patch("os.geteuid", return_value=0):
+        assert get_config_path() == "/etc/nuki-sesami"
+
+    with (
+        patch("os.geteuid", return_value=1000),
+        patch.dict(os.environ, {"XDG_CONFIG_HOME": "/tmp/xdg-cfg"}, clear=False),
+    ):
+        assert get_config_path() == "/tmp/xdg-cfg/nuki-sesami"
+
+    with patch("os.geteuid", return_value=1000), patch.dict(os.environ, {}, clear=True):
+        assert get_config_path() == os.path.join(os.path.expanduser("~"), ".config", "nuki-sesami")
+
+
+def test_get_log_dir():
+    with patch("os.geteuid", return_value=0):
+        assert get_log_dir() == "/var/log/nuki-sesami"
+
+    with (
+        patch("os.geteuid", return_value=1000),
+        patch.dict(os.environ, {"XDG_STATE_HOME": "/tmp/xdg-state"}, clear=False),
+    ):
+        assert get_log_dir() == "/tmp/xdg-state/nuki-sesami"
+
+    with patch("os.geteuid", return_value=1000), patch.dict(os.environ, {}, clear=True):
+        assert get_log_dir() == os.path.join(os.path.expanduser("~"), ".local", "state", "nuki-sesami")
 
 
 def test_run_dryrun():
@@ -79,13 +102,26 @@ def test_mqtt_payload_decode_invalid():
         mqtt_payload_decode(123)
 
 
-def test_getlogger_does_not_duplicate_handlers(tmp_path):
+def test_get_logger_stdout_only_by_default(tmp_path):
+    name = "test-util-getlogger-stdout"
+    logger = get_logger(name, level=logging.INFO)
+    try:
+        assert len(logger.handlers) == 1
+        assert isinstance(logger.handlers[0], logging.StreamHandler)
+        assert list(tmp_path.iterdir()) == []
+    finally:
+        for handler in list(logger.handlers):
+            logger.removeHandler(handler)
+            handler.close()
+
+
+def test_get_logger_does_not_duplicate_handlers(tmp_path):
     name = "test-util-getlogger"
-    logger = getlogger(name, str(tmp_path), level=logging.INFO)
+    logger = get_logger(name, str(tmp_path), level=logging.INFO)
     assert len(logger.handlers) == 2
 
     try:
-        logger_again = getlogger(name, str(tmp_path), level=logging.DEBUG)
+        logger_again = get_logger(name, str(tmp_path), level=logging.DEBUG)
         assert logger_again is logger
         assert len(logger.handlers) == 2
         assert logger.level == logging.DEBUG

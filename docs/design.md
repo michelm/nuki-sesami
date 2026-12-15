@@ -45,7 +45,7 @@ Mosquitto MQTT Broker
   - `src/nuki_sesami/web/static/index.html` — Zero-build, self-contained mobile-first SPA (HTML, CSS, and vanilla JS).
 - **Configuration & Admin integration**:
   - `src/nuki_sesami/config.py` — Optional `WebConfig` (`host: str = "127.0.0.1"`, `port: int = 8080`) on `SesamiConfig`, backward-compatible with existing `config.json` files.
-  - `src/nuki_sesami/admin.py` — Optional `nuki-sesami-web` systemd unit (`After=network.target mosquitto.service`) enabled via `--web` / `NUKI_SESAMI_WEB`, `web-auth.json` (`0400`) creation using `NUKI_SESAMI_WEB_PASSWORD`, `nuki-sesami-admin env` template generation, and automatic `~/.config/nuki-sesami.env` loading.
+  - `src/nuki_sesami/admin.py` — Optional `nuki-sesami-web` systemd unit (`After=network.target mosquitto.service`, non-root `User=`/`Group=`) enabled via `--web` / `NUKI_SESAMI_WEB`, `web-auth.json` (`0400`) creation using `NUKI_SESAMI_WEB_PASSWORD`, `nuki-sesami-admin env` template generation, and automatic `~/.config/nuki-sesami/nuki-sesami.env` loading.
 
 ## Runtime Design (`SesamiWebAgent` + `aiohttp`)
 
@@ -127,7 +127,7 @@ Mirrors the Android app (`nuki-sesami-app`):
 - **Command validation & rate limiting**:
   - Rejects `door_request_state == 0` (`none`) and unknown values with `400`.
   - Enforces a minimum cooldown interval (default 2 seconds) between accepted `POST /api/door` commands, returning `429 Too Many Requests` on bursts.
-  - Audit-logs every command with client IP and requested action to `<prefix>/var/log/nuki-sesami-web/nuki-sesami-web.log`.
+  - Audit-logs every command with client IP and requested action to `stdout`/`journald` (or `<log-dir>/nuki-sesami-web.log` when `--log-dir` is specified).
 
 ## Testing Strategy
 

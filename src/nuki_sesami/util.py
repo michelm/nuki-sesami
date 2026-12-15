@@ -1,3 +1,5 @@
+from __future__ import annotations
+
 import asyncio
 import logging
 import os
@@ -12,19 +14,25 @@ def is_virtual_env() -> bool:
     return sys.prefix != sys.base_prefix
 
 
-def getlogger(name: str, path: str, level: int = logging.INFO) -> Logger:
-    """Returns a logger instance for the given name and path.
+def is_running_under_systemd() -> bool:
+    """Returns true when invoked by systemd (INVOCATION_ID is set)."""
+    return bool(os.environ.get("INVOCATION_ID"))
 
-    The logger will use rotating log files with a maximum size of 1MB each
-    and up to a maximum of 10 log files.
+
+def get_logger(name: str, path: str | None = None, level: int = logging.INFO) -> Logger:
+    """Returns a logger configured for stdout/journald and optional rotating file logging.
+
+    When `path` is None (default), logs go only to stdout so systemd/journald
+    handles timestamps and rotation without extra SD-card writes. When `path` is
+    provided, a RotatingFileHandler (1 MB x 10 backups) is also attached.
 
     Arguments:
-    * name: name of the logger, e.g. 'nuki-sesami'
-    * path: complete path for storing the log files, e.g. '/var/log/nuki-sesami'
+    * name: logger name, e.g. 'nuki-sesami'
+    * path: optional directory for `<name>.log`, or None for stdout/journald only
     * level: logging level, e.g. logging.DEBUG
 
     Returns:
-    * logger: logger instance
+    * logger: Logger instance
     """
     logger = logging.getLogger(name)
     logger.setLevel(level)
@@ -35,10 +43,12 @@ def getlogger(name: str, path: str, level: int = logging.INFO) -> Logger:
     stdout_handler.setLevel(level)
     stdout_handler.setFormatter(logging.Formatter("[%(levelname)s] %(message)s"))
     logger.addHandler(stdout_handler)
-    file_handler = RotatingFileHandler(f"{os.path.join(path, name)}.log", maxBytes=1048576, backupCount=10)
-    file_handler.setLevel(level)
-    file_handler.setFormatter(logging.Formatter("%(asctime)s [%(levelname)s] %(message)s"))
-    logger.addHandler(file_handler)
+    if path is not None:
+        os.makedirs(path, exist_ok=True)
+        file_handler = RotatingFileHandler(f"{os.path.join(path, name)}.log", maxBytes=1048576, backupCount=10)
+        file_handler.setLevel(level)
+        file_handler.setFormatter(logging.Formatter("%(asctime)s [%(levelname)s] %(message)s"))
+        logger.addHandler(file_handler)
     return logger
 
 
@@ -73,20 +83,30 @@ def run(cmd: list[str], logger: Logger, check: bool, dryrun: bool = False) -> No
         raise
 
 
-def get_prefix() -> str:
-    if os.geteuid() == 0:
-        return "/"
-    if is_virtual_env():
-        return sys.prefix
-    return os.path.join(os.path.expanduser("~"), ".local")
-
-
 def get_config_path() -> str:
+    """Returns the default configuration directory (outside any virtual environment).
+
+    - Root (euid == 0): '/etc/nuki-sesami'
+    - Regular user: '$XDG_CONFIG_HOME/nuki-sesami' or '~/.config/nuki-sesami'
+    """
     if os.geteuid() == 0:
         return "/etc/nuki-sesami"
-    if is_virtual_env():
-        return os.path.join(sys.prefix, "etc", "nuki-sesami")
-    return os.path.join(os.path.expanduser("~"), ".config", "nuki-sesami")
+    xdg_config = os.environ.get("XDG_CONFIG_HOME")
+    base = os.path.expanduser(xdg_config) if xdg_config else os.path.join(os.path.expanduser("~"), ".config")
+    return os.path.join(base, "nuki-sesami")
+
+
+def get_log_dir() -> str:
+    """Returns the default directory when optional file logging is requested.
+
+    - Root (euid == 0): '/var/log/nuki-sesami'
+    - Regular user: '$XDG_STATE_HOME/nuki-sesami' or '~/.local/state/nuki-sesami'
+    """
+    if os.geteuid() == 0:
+        return "/var/log/nuki-sesami"
+    xdg_state = os.environ.get("XDG_STATE_HOME")
+    base = os.path.expanduser(xdg_state) if xdg_state else os.path.join(os.path.expanduser("~"), ".local", "state")
+    return os.path.join(base, "nuki-sesami")
 
 
 def mqtt_payload_decode(payload: bytes | bytearray | str | float | None) -> str:

@@ -192,11 +192,17 @@ def test_systemd_service_create_creates_and_installs():
 
     with (
         patch("shutil.which", return_value="/usr/local/bin/nuki-sesami"),
+        patch("nuki_sesami.admin._default_service_user_group", return_value=("pi", "pi")),
         patch("nuki_sesami.admin.run", side_effect=fake_run) as mock_run,
     ):
         systemd_service_create(logger, "/etc/nuki-sesami", "nuki-sesami", dryrun=False)
 
     assert 'ExecStart="/usr/local/bin/nuki-sesami" -c "/etc/nuki-sesami"' in captured["content"]
+    assert "User=pi\n" in captured["content"]
+    assert "Group=pi\n" in captured["content"]
+    assert "SupplementaryGroups=gpio\n" in captured["content"]
+    assert "NoNewPrivileges=true\n" in captured["content"]
+    assert "PrivateTmp=true\n" in captured["content"]
     assert "After=network.target mosquitto.service\n" in captured["content"]
     assert "Wants=network.target\n" in captured["content"]
     assert "StartLimitIntervalSec=0\n" in captured["content"]
@@ -227,13 +233,46 @@ def test_systemd_service_create_bluez_orders_after_bluetooth_and_quotes_spaces()
 
     with (
         patch("shutil.which", return_value="/opt/my venv/bin/nuki-sesami-bluez"),
+        patch("nuki_sesami.admin._default_service_user_group", return_value=("pi", "pi")),
         patch("nuki_sesami.admin.run", side_effect=fake_run),
     ):
         systemd_service_create(logger, "/opt/my config/nuki-sesami", "nuki-sesami-bluez", dryrun=False)
 
     assert "After=network.target mosquitto.service bluetooth.target\n" in captured["content"]
     assert "Wants=network.target bluetooth.target\n" in captured["content"]
+    assert "User=pi\n" in captured["content"]
+    assert "Group=pi\n" in captured["content"]
+    assert "SupplementaryGroups=bluetooth\n" in captured["content"]
     assert 'ExecStart="/opt/my venv/bin/nuki-sesami-bluez" -c "/opt/my config/nuki-sesami"' in captured["content"]
+
+
+def test_systemd_service_create_web_has_no_supplementary_groups():
+    logger = logging.getLogger("test-admin")
+    captured: dict[str, str] = {}
+
+    def fake_run(cmd, *_args, **_kwargs):
+        if "install" in cmd:
+            with open(cmd[-2]) as f:
+                captured["content"] = f.read()
+
+    with (
+        patch("shutil.which", return_value="/home/pi/nuki-sesami/bin/nuki-sesami-web"),
+        patch("nuki_sesami.admin.run", side_effect=fake_run),
+    ):
+        systemd_service_create(
+            logger,
+            "/home/pi/.config/nuki-sesami",
+            "nuki-sesami-web",
+            dryrun=False,
+            service_user="webuser",
+            service_group="webgrp",
+        )
+
+    assert "User=webuser\n" in captured["content"]
+    assert "Group=webgrp\n" in captured["content"]
+    assert "SupplementaryGroups=" not in captured["content"]
+    assert "NoNewPrivileges=true\n" in captured["content"]
+    assert "PrivateTmp=true\n" in captured["content"]
 
 
 def test_systemd_service_create_install_error_exits():
@@ -471,7 +510,9 @@ def test_services_create_with_web(tmp_path):
     assert loaded is not None
     assert loaded.verify("admin", "web-env-secret") is True
     assert mock_service_create.call_count == 3
-    mock_service_create.assert_any_call(logger, str(tmp_path), "nuki-sesami-web", True)
+    mock_service_create.assert_any_call(
+        logger, str(tmp_path), "nuki-sesami-web", True, service_user=None, service_group=None
+    )
 
 
 def test_build_parser_reads_env_vars_and_allows_cli_override():
