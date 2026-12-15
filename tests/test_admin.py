@@ -4,7 +4,7 @@ import logging
 import os
 import stat
 import subprocess
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 import pytest
 
@@ -169,14 +169,23 @@ def test_clients_file_create_cleans_up_temp_on_failure(tmp_path):
 
 
 def test_systemd_service_create_dryrun():
-    logger = logging.getLogger("test-admin")
+    logger = MagicMock(spec=logging.Logger)
     with (
         patch("shutil.which", return_value="/usr/local/bin/nuki-sesami"),
+        patch("nuki_sesami.admin._default_service_user_group", return_value=("pi", "pi")),
         patch("subprocess.run") as mock_run,
     ):
         systemd_service_create(logger, "/etc/nuki-sesami", "nuki-sesami", dryrun=True)
 
     mock_run.assert_not_called()
+    logged_messages = [call.args[0] % call.args[1:] for call in logger.info.call_args_list]
+    assert any(
+        msg.startswith("[dryrun] write '/etc/systemd/system/nuki-sesami.service' (mode 0644)\n")
+        and "User=pi" in msg
+        and "SupplementaryGroups=gpio" in msg
+        for msg in logged_messages
+    )
+    assert "done" not in logged_messages
 
 
 def test_systemd_service_create_creates_and_installs():
@@ -385,7 +394,7 @@ def test_services_remove():
 
 def test_services_create_uses_password_env_var(tmp_path):
     logger = logging.getLogger("test-admin")
-    args = _make_setup_args(username="sesami", dryrun=True)
+    args = _make_setup_args(username="sesami", dryrun=False)
 
     with (
         patch.dict(os.environ, {"NUKI_SESAMI_PASSWORD": "env-secret"}, clear=False),
@@ -487,7 +496,7 @@ def test_services_create_with_web(tmp_path):
     logger = logging.getLogger("test-admin")
     args = _make_setup_args(
         username="sesami",
-        dryrun=True,
+        dryrun=False,
         web=True,
         web_host="127.0.0.1",
         web_port=8088,
@@ -511,8 +520,60 @@ def test_services_create_with_web(tmp_path):
     assert loaded.verify("admin", "web-env-secret") is True
     assert mock_service_create.call_count == 3
     mock_service_create.assert_any_call(
-        logger, str(tmp_path), "nuki-sesami-web", True, service_user=None, service_group=None
+        logger, str(tmp_path), "nuki-sesami-web", False, service_user=None, service_group=None
     )
+
+
+def test_services_create_dryrun_writes_nothing_and_redacts_secrets(tmp_path):
+    logger = MagicMock(spec=logging.Logger)
+    args = _make_setup_args(
+        username="sesami",
+        dryrun=True,
+        web=True,
+        web_host="127.0.0.1",
+        web_port=8088,
+        web_username="admin",
+    )
+
+    with (
+        patch.dict(
+            os.environ,
+            {"NUKI_SESAMI_PASSWORD": "super-secret-mqtt", "NUKI_SESAMI_WEB_PASSWORD": "super-secret-web"},
+            clear=False,
+        ),
+        patch("shutil.which", side_effect=lambda name: f"/home/pi/nuki-sesami/bin/{name}"),
+        patch("nuki_sesami.admin._default_service_user_group", return_value=("pi", "pi")),
+        patch("subprocess.run") as mock_subproc,
+    ):
+        services_create(logger, str(tmp_path), args)
+
+    assert list(tmp_path.iterdir()) == []
+    mock_subproc.assert_not_called()
+
+    logged = "\n".join(call.args[0] % call.args[1:] for call in logger.info.call_args_list)
+    assert "[dryrun] write" in logged
+    assert "config.json" in logged
+    assert "auth.json" in logged
+    assert "web-auth.json" in logged
+    assert "nuki-sesami.service" in logged
+    assert "nuki-sesami-web.service" in logged
+    assert "super-secret-mqtt" not in logged
+    assert "super-secret-web" not in logged
+    assert '"password": "***"' in logged
+    assert '"hash": "***"' in logged
+
+
+def test_env_file_create_dryrun_writes_nothing(tmp_path):
+    logger = MagicMock(spec=logging.Logger)
+    env_file = tmp_path / "setup.env"
+
+    with patch("nuki_sesami.admin.detect_bluetooth_macaddr", return_value="B8:27:EB:B9:2A:F0"):
+        env_file_create(logger, str(env_file), dryrun=True)
+
+    assert not env_file.exists()
+    logged = "\n".join(call.args[0] % call.args[1:] for call in logger.info.call_args_list)
+    assert "[dryrun] write" in logged
+    assert "NUKI_SESAMI_BLUE_MACADDR='B8:27:EB:B9:2A:F0'" in logged
 
 
 def test_build_parser_reads_env_vars_and_allows_cli_override():

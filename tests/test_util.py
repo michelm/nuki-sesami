@@ -62,7 +62,7 @@ def test_run_dryrun():
         run(["systemctl", "daemon-reload"], logger, check=True, dryrun=True)
 
     mock_run.assert_not_called()
-    logger.info.assert_called_once_with("dryrun '%s'", "systemctl daemon-reload")
+    logger.info.assert_called_once_with("[dryrun] run '%s'", "systemctl daemon-reload")
 
 
 def test_run_executes():
@@ -73,7 +73,7 @@ def test_run_executes():
 
     mock_run.assert_called_once_with(["echo", "hi"], check=True, capture_output=True)
     logger.info.assert_any_call("run '%s'", "echo hi")
-    logger.info.assert_any_call("%s", "hi\n")
+    logger.info.assert_any_call("%s", "hi")
 
 
 def test_run_raises_on_error():
@@ -82,7 +82,7 @@ def test_run_raises_on_error():
     with patch("subprocess.run", side_effect=err), pytest.raises(subprocess.CalledProcessError):
         run(["false"], logger, check=True)
 
-    logger.exception.assert_called_once_with("%s", "failed\n")
+    logger.error.assert_called_once_with("command failed (exit %i): %s", 1, "failed")
 
 
 def test_mqtt_payload_decode_valid():

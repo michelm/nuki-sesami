@@ -246,13 +246,58 @@ def _write_text_atomic(path: str, content: str, mode: int) -> str:
     return path
 
 
-def _write_json_atomic(cpath: str, filename: str, data: object, mode: int) -> str:
-    """Atomically writes JSON data to <cpath>/<filename> with the given permissions."""
+def _redact_json_for_log(data: object, redact_keys: tuple[str, ...] = ()) -> str:
+    """Formats JSON data for logging, replacing sensitive keys with '***'."""
+    if redact_keys and isinstance(data, dict):
+        sanitized = {k: ("***" if k in redact_keys else v) for k, v in data.items()}
+        return json.dumps(sanitized, indent=2)
+    return json.dumps(data, indent=2)
+
+
+def _write_text_with_preview(
+    logger: Logger,
+    path: str,
+    content: str,
+    mode: int,
+    *,
+    dryrun: bool = False,
+    preview: str | None = None,
+) -> str:
+    """Writes text atomically (unless dryrun) and logs a preview of the content."""
+    rendered_preview = (preview if preview is not None else content).rstrip()
+    if dryrun:
+        logger.info("[dryrun] write '%s' (mode %04o)\n%s", path, mode, rendered_preview)
+        return path
+    fname = _write_text_atomic(path, content, mode)
+    logger.info("wrote '%s' (mode %04o)", fname, mode)
+    logger.debug("content of '%s':\n%s", fname, rendered_preview)
+    return fname
+
+
+def _write_json_with_preview(
+    logger: Logger,
+    cpath: str,
+    filename: str,
+    data: object,
+    mode: int,
+    *,
+    dryrun: bool = False,
+    redact_keys: tuple[str, ...] = (),
+) -> str:
+    """Writes JSON atomically (unless dryrun) and logs a redacted preview."""
     fname = os.path.join(cpath, filename)
-    return _write_text_atomic(fname, json.dumps(data, indent=2), mode)
+    content = json.dumps(data, indent=2)
+    preview = _redact_json_for_log(data, redact_keys=redact_keys)
+    return _write_text_with_preview(logger, fname, content, mode, dryrun=dryrun, preview=preview)
 
 
-def env_file_create(logger: Logger, env_path: str = DEFAULT_ENV_FILE, *, force: bool = False) -> str:
+def env_file_create(
+    logger: Logger,
+    env_path: str = DEFAULT_ENV_FILE,
+    *,
+    force: bool = False,
+    dryrun: bool = False,
+) -> str:
     """Creates a restricted (0600) environment variables template file."""
     path = os.path.expanduser(env_path)
     if os.path.exists(path) and not force:
@@ -260,14 +305,13 @@ def env_file_create(logger: Logger, env_path: str = DEFAULT_ENV_FILE, *, force: 
         raise FileExistsError(err_msg)
     detected_mac = detect_bluetooth_macaddr() or ""
     content = ENV_TEMPLATE.format(blue_macaddr=detected_mac)
-    fname = _write_text_atomic(path, content, stat.S_IRUSR | stat.S_IWUSR)
-    logger.info("created '%s'", fname)
+    fname = _write_text_with_preview(logger, path, content, stat.S_IRUSR | stat.S_IWUSR, dryrun=dryrun)
     if detected_mac:
         logger.info("pre-filled NUKI_SESAMI_BLUE_MACADDR='%s' from bluetoothctl", detected_mac)
     return fname
 
 
-def config_file_create(logger: Logger, cpath: str, args: argparse.Namespace) -> None:
+def config_file_create(logger: Logger, cpath: str, args: argparse.Namespace, *, dryrun: bool = False) -> None:
     """Creates a config file for nuki-sesami services.
 
     Writes the nuki lock device id, mqtt broker host and port, and bluetooth settings
@@ -275,8 +319,9 @@ def config_file_create(logger: Logger, cpath: str, args: argparse.Namespace) -> 
 
     Arguments:
     * logger: Logger, the logger
-    * cpath: str, the configuration path; e.g. '/etc/nuki-sesami'
+    * cpath: str, the configuration path; e.g. '/home/pi/.config/nuki-sesami'
     * args: argparse.Namespace, the command line arguments
+    * dryrun: bool, if True, log rendered content without writing to disk
     """
     device = getattr(args, "device", None) or os.environ.get(DEVICE_ENV)
     if not device:
@@ -309,20 +354,34 @@ def config_file_create(logger: Logger, cpath: str, args: argparse.Namespace) -> 
             "port": getattr(args, "web_port", 8080),
         }
 
-    fname = _write_json_atomic(cpath, "config.json", config, stat.S_IRUSR | stat.S_IWUSR | stat.S_IRGRP)
-    logger.info("created '%s'", fname)
+    _write_json_with_preview(
+        logger,
+        cpath,
+        "config.json",
+        config,
+        stat.S_IRUSR | stat.S_IWUSR | stat.S_IRGRP,
+        dryrun=dryrun,
+    )
 
 
-def auth_file_create(logger: Logger, cpath: str, username: str | None, password: str | None) -> None:
+def auth_file_create(
+    logger: Logger,
+    cpath: str,
+    username: str | None,
+    password: str | None,
+    *,
+    dryrun: bool = False,
+) -> None:
     """Creates an auth file for nuki-sesami.
 
     The auth file contains the MQTT username and password.
 
     Arguments:
     * logger: Logger, the logger
-    * cpath: str, the configuration path; e.g. '/etc/nuki-sesami'
+    * cpath: str, the configuration path; e.g. '/home/pi/.config/nuki-sesami'
     * username: str, the MQTT username
     * password: str, the MQTT password
+    * dryrun: bool, if True, log redacted content without writing to disk
     """
     if not username:
         raise SesamiArgError(["-U", "--username"])
@@ -331,11 +390,25 @@ def auth_file_create(logger: Logger, cpath: str, username: str | None, password:
         raise SesamiEnvError(MQTT_AUTH_ENV)
 
     auth = {"username": username, "password": password}
-    fname = _write_json_atomic(cpath, "auth.json", auth, stat.S_IRUSR)
-    logger.info("created '%s'", fname)
+    _write_json_with_preview(
+        logger,
+        cpath,
+        "auth.json",
+        auth,
+        stat.S_IRUSR,
+        dryrun=dryrun,
+        redact_keys=("password",),
+    )
 
 
-def web_auth_file_create(logger: Logger, cpath: str, username: str | None, password: str | None) -> None:
+def web_auth_file_create(
+    logger: Logger,
+    cpath: str,
+    username: str | None,
+    password: str | None,
+    *,
+    dryrun: bool = False,
+) -> None:
     """Creates a web authentication file (<cpath>/web-auth.json) with a salted scrypt hash."""
     if not username:
         raise SesamiArgError(["--web-username"])
@@ -344,11 +417,18 @@ def web_auth_file_create(logger: Logger, cpath: str, username: str | None, passw
         raise SesamiEnvError(WEB_AUTH_ENV)
 
     auth = create_web_auth_record(username, password)
-    fname = _write_json_atomic(cpath, "web-auth.json", auth, stat.S_IRUSR)
-    logger.info("created '%s'", fname)
+    _write_json_with_preview(
+        logger,
+        cpath,
+        "web-auth.json",
+        auth,
+        stat.S_IRUSR,
+        dryrun=dryrun,
+        redact_keys=("salt", "hash"),
+    )
 
 
-def clients_file_create(logger: Logger, cpath: str) -> None:
+def clients_file_create(logger: Logger, cpath: str, *, dryrun: bool = False) -> None:
     """Creates a (bluetooth) clients file for nuki-sesami services.
 
     The file contains a list of bluetooth clients. Each entry consists of
@@ -357,14 +437,23 @@ def clients_file_create(logger: Logger, cpath: str) -> None:
 
     Arguments:
     * logger: Logger, the logger
-    * cpath: str, the configuration path; e.g. '/etc/nuki-sesami'
+    * cpath: str, the configuration path; e.g. '/home/pi/.config/nuki-sesami'
+    * dryrun: bool, if True, log rendered content without writing to disk
     """
-    if os.path.exists(os.path.join(cpath, "clients.json")):
+    fname = os.path.join(cpath, "clients.json")
+    if os.path.exists(fname):
+        logger.info("keeping existing '%s'", fname)
         return
 
     clients = [{"macaddr": "00:00:00:00:00:00", "pubkey": ""}]
-    fname = _write_json_atomic(cpath, "clients.json", clients, stat.S_IRUSR | stat.S_IWUSR | stat.S_IRGRP)
-    logger.info("created '%s'", fname)
+    _write_json_with_preview(
+        logger,
+        cpath,
+        "clients.json",
+        clients,
+        stat.S_IRUSR | stat.S_IWUSR | stat.S_IRGRP,
+        dryrun=dryrun,
+    )
 
 
 def systemd_service_create(
@@ -405,33 +494,34 @@ def systemd_service_create(
     supp_groups = unit["supplementary_groups"]
     supplementary_groups_line = f"SupplementaryGroups={supp_groups}\n" if supp_groups else ""
 
+    content = SYSTEMD_TEMPLATE.format(
+        description=unit["description"],
+        after=unit["after"],
+        wants=unit["wants"],
+        user=user,
+        group=group,
+        supplementary_groups_line=supplementary_groups_line,
+        prog=_systemd_quote(prog),
+        cpath=_systemd_quote(resolved_cpath),
+    )
+
     try:
         if dryrun:
-            logger.info("dryrun create '%s'", dst)
+            logger.info("[dryrun] write '%s' (mode 0644)\n%s", dst, content.rstrip())
         else:
-            content = SYSTEMD_TEMPLATE.format(
-                description=unit["description"],
-                after=unit["after"],
-                wants=unit["wants"],
-                user=user,
-                group=group,
-                supplementary_groups_line=supplementary_groups_line,
-                prog=_systemd_quote(prog),
-                cpath=_systemd_quote(resolved_cpath),
-            )
             with tempfile.NamedTemporaryFile(mode="w", prefix=f"{name}.", suffix=".service") as f:
                 f.write(content)
                 f.flush()
                 cmd = ["install"] if os.geteuid() == 0 else ["sudo", "install"]
-                run([*cmd, "-v", "-m", "0644", f.name, dst], logger, check=True, dryrun=dryrun)
-            logger.info("created '%s'", dst)
+                run([*cmd, "-v", "-m", "0644", f.name, dst], logger, check=True, dryrun=False)
+            logger.info("wrote '%s' (mode 0644)", dst)
+            logger.debug("content of '%s':\n%s", dst, content.rstrip())
 
         run([*systemctl, "daemon-reload"], logger, check=True, dryrun=dryrun)
         run([*systemctl, "enable", name], logger, check=True, dryrun=dryrun)
         run([*systemctl, "restart", name], logger, check=True, dryrun=dryrun)
-        logger.info("done")
     except subprocess.CalledProcessError:
-        logger.exception("failed to install %s systemd service", name)
+        logger.error("failed to install '%s' systemd service", name)
         sys.exit(1)
 
 
@@ -463,9 +553,9 @@ def services_create(logger: Logger, cpath: str, args: argparse.Namespace) -> Non
     service_user = getattr(args, "service_user", None)
     service_group = getattr(args, "service_group", None)
 
-    config_file_create(logger, cpath, args)
-    auth_file_create(logger, cpath, args.username, password)
-    clients_file_create(logger, cpath)
+    config_file_create(logger, cpath, args, dryrun=args.dryrun)
+    auth_file_create(logger, cpath, args.username, password, dryrun=args.dryrun)
+    clients_file_create(logger, cpath, dryrun=args.dryrun)
     systemd_service_create(
         logger, cpath, "nuki-sesami", args.dryrun, service_user=service_user, service_group=service_group
     )
@@ -473,7 +563,7 @@ def services_create(logger: Logger, cpath: str, args: argparse.Namespace) -> Non
         logger, cpath, "nuki-sesami-bluez", args.dryrun, service_user=service_user, service_group=service_group
     )
     if web_enabled:
-        web_auth_file_create(logger, cpath, web_username, web_password)
+        web_auth_file_create(logger, cpath, web_username, web_password, dryrun=args.dryrun)
         systemd_service_create(
             logger, cpath, "nuki-sesami-web", args.dryrun, service_user=service_user, service_group=service_group
         )
@@ -704,6 +794,48 @@ def build_parser(version: str) -> argparse.ArgumentParser:
     return parser
 
 
+def _log_action_args(logger: Logger, version: str, cpath: str, args: argparse.Namespace) -> None:
+    """Logs debug details relevant to the selected admin action."""
+    logger.debug("version           : %s", version)
+    logger.debug("action            : %s", args.action)
+    logger.debug("dryrun            : %s", args.dryrun)
+    if args.action == "env":
+        logger.debug("env-file          : %s", os.path.expanduser(args.env_file))
+        logger.debug("force             : %s", args.force)
+    elif args.action == "mosquitto":
+        logger.debug("mqtt.port         : %i", args.port)
+        logger.debug("mqtt.username     : %s", args.username or "sesami")
+    elif args.action == "status":
+        logger.debug("web.enabled       : %s", args.web)
+    elif args.action == "setup":
+        default_user, default_group = _default_service_user_group()
+        logger.debug("config-path       : %s", cpath)
+        logger.debug("service.user      : %s", args.service_user or default_user)
+        logger.debug("service.group     : %s", args.service_group or default_group)
+        logger.debug("nuki.device       : %s", args.device)
+        logger.debug("mqtt.host         : %s", args.host)
+        logger.debug("mqtt.port         : %i", args.port)
+        logger.debug("mqtt.username     : %s", args.username)
+        logger.debug("mqtt.password     : %s", "set" if os.environ.get(MQTT_AUTH_ENV) else "unset")
+        logger.debug("bluetooth.macaddr : %s", args.blue_macaddr)
+        logger.debug("bluetooth.channel : %i", args.blue_channel)
+        logger.debug("bluetooth.backlog : %i", args.blue_backlog)
+        logger.debug("pushbutton        : %s", PushbuttonLogic[args.pushbutton].name)
+        logger.debug("gpio.pushbutton   : %s", args.gpio_pushbutton)
+        logger.debug("gpio.opendoor     : %s", args.gpio_opendoor)
+        logger.debug("gpio.openhold     : %s", args.gpio_openhold)
+        logger.debug("gpio.openclose    : %s", args.gpio_openclose)
+        logger.debug("door-open-time    : %i", args.door_open_time)
+        logger.debug("door-close-time   : %i", args.door_close_time)
+        logger.debug("lock-unlatch-time : %i", args.lock_unlatch_time)
+        logger.debug("web.enabled       : %s", args.web)
+        if args.web:
+            logger.debug("web.host          : %s", args.web_host)
+            logger.debug("web.port          : %i", args.web_port)
+            logger.debug("web.username      : %s", args.web_username)
+            logger.debug("web.password      : %s", "set" if os.environ.get(WEB_AUTH_ENV) else "unset")
+
+
 def main():
     version = importlib.metadata.version("nuki-sesami")
     raw_argv = sys.argv[1:]
@@ -734,29 +866,7 @@ def main():
                 loaded_env_file,
                 loaded_env_file,
             )
-    logger.debug("version           : %s", version)
-    logger.debug("action            : %s", args.action)
-    logger.debug("pushbutton        : %s", PushbuttonLogic[args.pushbutton].name)
-    logger.debug("door-open-time    : %i", args.door_open_time)
-    logger.debug("door-close-time   : %i", args.door_close_time)
-    logger.debug("lock-unlatch-time : %i", args.lock_unlatch_time)
-    logger.debug("nuki.device       : %s", args.device)
-    logger.debug("mqtt.host         : %s", args.host)
-    logger.debug("mqtt.port         : %i", args.port)
-    logger.debug("mqtt.username     : %s", args.username)
-    logger.debug("mqtt.password     : ***")
-    logger.debug("bluetooth.macaddr : %s", args.blue_macaddr)
-    logger.debug("bluetooth.channel : %i", args.blue_channel)
-    logger.debug("bluetooth.backlog : %i", args.blue_backlog)
-    logger.debug("gpio.pushbutton   : %s", args.gpio_pushbutton)
-    logger.debug("gpio.opendoor     : %s", args.gpio_opendoor)
-    logger.debug("gpio.openhold     : %s", args.gpio_openhold)
-    logger.debug("gpio.openclose    : %s", args.gpio_openclose)
-    logger.debug("web.enabled       : %s", args.web)
-    logger.debug("web.host          : %s", args.web_host)
-    logger.debug("web.port          : %i", args.web_port)
-    logger.debug("web.username      : %s", args.web_username)
-    logger.debug("dryrun            : %s", args.dryrun)
+    _log_action_args(logger, version, cpath, args)
 
     try:
         if args.action == "remove":
@@ -764,7 +874,7 @@ def main():
         elif args.action == "status":
             services_status(logger, args.dryrun, include_web=args.web)
         elif args.action == "env":
-            env_file_create(logger, args.env_file, force=args.force)
+            env_file_create(logger, args.env_file, force=args.force, dryrun=args.dryrun)
         elif args.action == "mosquitto":
             mosquitto_setup(logger, port=args.port, sesami_user=args.username or "sesami", dryrun=args.dryrun)
         else:

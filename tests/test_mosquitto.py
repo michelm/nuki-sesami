@@ -306,6 +306,10 @@ def test_mosquitto_setup_dryrun_makes_no_changes(tmp_path):
     mock_subproc.assert_not_called()
     assert not dropin.exists()
     assert all(call.kwargs.get("dryrun") is True for call in mock_run.call_args_list)
+    logged = "\n".join(call.args[0] % call.args[1:] for call in logger.info.call_args_list)
+    assert f"[dryrun] write '{dropin}' (mode 0644)" in logged
+    assert "listener 1883" in logged
+    assert "allow_anonymous false" in logged
 
 
 def test_file_is_nonempty_and_service_is_active_run_without_sudo(tmp_path):

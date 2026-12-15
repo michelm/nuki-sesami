@@ -64,7 +64,8 @@ def run(cmd: list[str], logger: Logger, check: bool, dryrun: bool = False) -> No
     * check: True to throw an exception when the command fails
     * dryrun: only log the command without executing it
     """
-    logger.info("dryrun '%s'" if dryrun else "run '%s'", " ".join(cmd) if isinstance(cmd, list) else cmd)
+    cmd_str = " ".join(cmd) if isinstance(cmd, list) else cmd
+    logger.info("[dryrun] run '%s'" if dryrun else "run '%s'", cmd_str)
 
     if dryrun:
         return
@@ -72,14 +73,22 @@ def run(cmd: list[str], logger: Logger, check: bool, dryrun: bool = False) -> No
     try:
         proc = subprocess.run(cmd, check=check, capture_output=True)
         if proc.stdout:
-            logger.info("%s", proc.stdout.decode())
+            out = proc.stdout.decode().rstrip()
+            if out:
+                logger.info("%s", out)
         if proc.stderr:
-            logger.error("%s", proc.stderr.decode())
+            err = proc.stderr.decode().rstrip()
+            if err:
+                logger.error("%s", err)
     except subprocess.CalledProcessError as e:
-        logger.exception("%s", e.stderr.decode())
+        err = e.stderr.decode().rstrip() if e.stderr else ""
+        if err:
+            logger.error("command failed (exit %i): %s", e.returncode, err)
+        else:
+            logger.error("command failed (exit %i): %s", e.returncode, cmd_str)
         raise
     except FileNotFoundError as e:
-        logger.exception("%s '%s'", e.strerror, e.filename)
+        logger.error("command not found: %s '%s'", e.strerror, e.filename)
         raise
 
 

@@ -142,7 +142,7 @@ def _service_is_active(service: str) -> bool:
 
 def _run_interactive(cmd: list[str], logger: Logger, *, dryrun: bool) -> None:
     """Runs an interactive command (such as mosquitto_passwd) attached to the user's TTY."""
-    logger.info("dryrun '%s'" if dryrun else "run '%s'", " ".join(cmd))
+    logger.info("[dryrun] run '%s'" if dryrun else "run '%s'", " ".join(cmd))
     if dryrun:
         return
     subprocess.run(cmd, check=True)
@@ -158,13 +158,14 @@ def _install_dropin(
         f"password_file {passwords_file}\n"
     )
     if dryrun:
-        logger.info("dryrun create '%s'", dropin_file)
+        logger.info("[dryrun] write '%s' (mode 0644)\n%s", dropin_file, content.rstrip())
         return
     with tempfile.NamedTemporaryFile(mode="w", prefix="nuki-sesami-mosquitto.", suffix=".conf") as f:
         f.write(content)
         f.flush()
         run([*sudo, "install", "-v", "-D", "-m", "0644", f.name, dropin_file], logger, check=True, dryrun=False)
-    logger.info("created '%s'", dropin_file)
+    logger.info("wrote '%s' (mode 0644)", dropin_file)
+    logger.debug("content of '%s':\n%s", dropin_file, content.rstrip())
 
 
 def mosquitto_setup(
@@ -190,7 +191,6 @@ def mosquitto_setup(
     sudo = [] if os.geteuid() == 0 else ["sudo"]
 
     if not _mosquitto_binaries_present():
-        logger.info("installing mosquitto and mosquitto-clients packages")
         run([*sudo, "apt-get", "update"], logger, check=True, dryrun=dryrun)
         run([*sudo, "apt-get", "install", "-y", "mosquitto", "mosquitto-clients"], logger, check=True, dryrun=dryrun)
     run([*sudo, "systemctl", "enable", MOSQUITTO_SERVICE], logger, check=True, dryrun=dryrun)
@@ -198,7 +198,7 @@ def mosquitto_setup(
     info = inspect_mosquitto_config(conf_file, conf_dir)
     if info.complex_setup_reason:
         err_msg = (
-            f"Refusing to auto-modify shared Mosquitto config: {info.complex_setup_reason}. "
+            f"Refusing to auto-modify shared mosquitto config: {info.complex_setup_reason}. "
             f"Please create MQTT users ('nuki', '{sesami_user}', 'android') in your existing broker setup."
         )
         raise RuntimeError(err_msg)
@@ -206,7 +206,7 @@ def mosquitto_setup(
     if info.acl_files:
         acl_list = ", ".join(path for path, _ in info.acl_files)
         logger.warning(
-            "Mosquitto ACL file detected (%s); ensure users 'nuki', '%s', and 'android' "
+            "mosquitto ACL file detected (%s); ensure users 'nuki', '%s', and 'android' "
             "are granted access to 'nuki/<DEVID>/#' and 'sesami/<DEVID>/#' topics",
             acl_list,
             sesami_user,
@@ -215,7 +215,7 @@ def mosquitto_setup(
     existing_password_files = info.unique_password_files
     passwords_file = existing_password_files[0] if existing_password_files else MOSQUITTO_DEFAULT_PASSWORDS
     if existing_password_files:
-        logger.info("reusing existing Mosquitto password_file '%s'", passwords_file)
+        logger.info("reusing existing mosquitto password_file '%s'", passwords_file)
 
     users: list[str] = []
     for candidate in ("nuki", sesami_user, "android"):
@@ -227,13 +227,11 @@ def mosquitto_setup(
     file_nonempty = _file_is_nonempty(passwords_file)
     for user in users:
         if not file_nonempty:
-            logger.info("creating '%s' and setting password for user '%s'", passwords_file, user)
             _run_interactive([*sudo, "mosquitto_passwd", "-c", passwords_file, user], logger, dryrun=dryrun)
             file_nonempty = True
             created_passwords_file = True
             passwords_changed = True
         elif created_passwords_file or not _user_exists_in_passwords(passwords_file, user, sudo, logger):
-            logger.info("setting password for user '%s' in '%s'", user, passwords_file)
             _run_interactive([*sudo, "mosquitto_passwd", passwords_file, user], logger, dryrun=dryrun)
             passwords_changed = True
         else:
@@ -247,13 +245,13 @@ def mosquitto_setup(
     if info.has_listener(port) or existing_password_files:
         if info.has_listener(port) and not existing_password_files:
             logger.warning(
-                "Mosquitto listener on port %i is already configured without a password_file; "
-                "add 'allow_anonymous false' and 'password_file %s' to your existing Mosquitto config",
+                "mosquitto listener on port %i is already configured without a password_file; "
+                "add 'allow_anonymous false' and 'password_file %s' to your existing mosquitto config",
                 port,
                 passwords_file,
             )
         else:
-            logger.info("existing Mosquitto configuration detected; leaving listener/config files unchanged")
+            logger.info("existing mosquitto configuration detected; leaving listener/config files unchanged")
     else:
         _install_dropin(dropin_file, port, passwords_file, sudo, logger, dryrun)
         wrote_dropin = True
@@ -262,7 +260,7 @@ def mosquitto_setup(
         try:
             run([*sudo, "systemctl", "restart", MOSQUITTO_SERVICE], logger, check=True, dryrun=dryrun)
         except subprocess.CalledProcessError:
-            logger.error("failed to restart %s after creating '%s'; rolling back", MOSQUITTO_SERVICE, dropin_file)
+            logger.error("failed to restart '%s' after writing '%s'; rolling back", MOSQUITTO_SERVICE, dropin_file)
             run([*sudo, "rm", "-f", dropin_file], logger, check=False, dryrun=dryrun)
             run([*sudo, "systemctl", "restart", MOSQUITTO_SERVICE], logger, check=False, dryrun=dryrun)
             raise
