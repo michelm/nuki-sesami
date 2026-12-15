@@ -110,18 +110,33 @@ def _mosquitto_binaries_present() -> bool:
     return has_broker and has_passwd
 
 
-def _file_is_nonempty(path: str, sudo: list[str]) -> bool:
-    proc = subprocess.run([*sudo, "test", "-s", path], check=False, capture_output=True)
-    return proc.returncode == 0
+def _file_is_nonempty(path: str) -> bool:
+    try:
+        return os.path.getsize(path) > 0
+    except OSError:
+        return False
 
 
-def _user_exists_in_passwords(path: str, username: str, sudo: list[str]) -> bool:
-    proc = subprocess.run([*sudo, "grep", "-q", f"^{username}:", path], check=False, capture_output=True)
-    return proc.returncode == 0
+def _user_exists_in_passwords(path: str, username: str, sudo: list[str], logger: Logger) -> bool:
+    prefix = f"{username}:"
+    try:
+        with open(path, encoding="utf-8") as f:
+            return any(line.startswith(prefix) for line in f)
+    except PermissionError:
+        if not sudo:
+            return False
+        logger.info("checking if user '%s' exists in '%s' (requires sudo)", username, path)
+        proc = subprocess.run([*sudo, "grep", "-q", f"^{prefix}", path], check=False, capture_output=True)
+        return proc.returncode == 0
+    except OSError:
+        return False
 
 
-def _service_is_active(service: str, sudo: list[str]) -> bool:
-    proc = subprocess.run([*sudo, "systemctl", "is-active", "--quiet", service], check=False, capture_output=True)
+def _service_is_active(service: str) -> bool:
+    systemctl = shutil.which("systemctl")
+    if not systemctl:
+        return False
+    proc = subprocess.run([systemctl, "is-active", "--quiet", service], check=False, capture_output=True)
     return proc.returncode == 0
 
 
@@ -209,7 +224,7 @@ def mosquitto_setup(
 
     created_passwords_file = False
     passwords_changed = False
-    file_nonempty = _file_is_nonempty(passwords_file, sudo)
+    file_nonempty = _file_is_nonempty(passwords_file)
     for user in users:
         if not file_nonempty:
             logger.info("creating '%s' and setting password for user '%s'", passwords_file, user)
@@ -217,7 +232,7 @@ def mosquitto_setup(
             file_nonempty = True
             created_passwords_file = True
             passwords_changed = True
-        elif created_passwords_file or not _user_exists_in_passwords(passwords_file, user, sudo):
+        elif created_passwords_file or not _user_exists_in_passwords(passwords_file, user, sudo, logger):
             logger.info("setting password for user '%s' in '%s'", user, passwords_file)
             _run_interactive([*sudo, "mosquitto_passwd", passwords_file, user], logger, dryrun=dryrun)
             passwords_changed = True
@@ -252,11 +267,11 @@ def mosquitto_setup(
             run([*sudo, "systemctl", "restart", MOSQUITTO_SERVICE], logger, check=False, dryrun=dryrun)
             raise
     elif passwords_changed:
-        if _service_is_active(MOSQUITTO_SERVICE, sudo):
+        if _service_is_active(MOSQUITTO_SERVICE):
             run([*sudo, "systemctl", "reload", MOSQUITTO_SERVICE], logger, check=True, dryrun=dryrun)
         else:
             run([*sudo, "systemctl", "start", MOSQUITTO_SERVICE], logger, check=True, dryrun=dryrun)
-    elif not _service_is_active(MOSQUITTO_SERVICE, sudo):
+    elif not _service_is_active(MOSQUITTO_SERVICE):
         run([*sudo, "systemctl", "start", MOSQUITTO_SERVICE], logger, check=True, dryrun=dryrun)
 
     run([*sudo, "systemctl", "status", "--no-pager", MOSQUITTO_SERVICE], logger, check=False, dryrun=dryrun)

@@ -4,7 +4,13 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
-from nuki_sesami.mosquitto import inspect_mosquitto_config, mosquitto_setup
+from nuki_sesami.mosquitto import (
+    _file_is_nonempty,
+    _service_is_active,
+    _user_exists_in_passwords,
+    inspect_mosquitto_config,
+    mosquitto_setup,
+)
 
 
 def test_inspect_mosquitto_config_parses_main_and_dropins(tmp_path):
@@ -134,7 +140,7 @@ def test_mosquitto_setup_shared_broker_reuses_password_file_and_reloads(tmp_path
     logger = MagicMock(spec=logging.Logger)
     interactive_cmds: list[list[str]] = []
 
-    def user_exists(_path, username, _sudo):
+    def user_exists(_path, username, _sudo, _logger):
         return username == "nuki"
 
     with (
@@ -300,3 +306,57 @@ def test_mosquitto_setup_dryrun_makes_no_changes(tmp_path):
     mock_subproc.assert_not_called()
     assert not dropin.exists()
     assert all(call.kwargs.get("dryrun") is True for call in mock_run.call_args_list)
+
+
+def test_file_is_nonempty_and_service_is_active_run_without_sudo(tmp_path):
+    missing = tmp_path / "missing"
+    empty = tmp_path / "empty"
+    empty.write_text("")
+    nonempty = tmp_path / "passwords"
+    nonempty.write_text("nuki:hash\n")
+
+    assert _file_is_nonempty(str(missing)) is False
+    assert _file_is_nonempty(str(empty)) is False
+    assert _file_is_nonempty(str(nonempty)) is True
+
+    active_proc = subprocess.CompletedProcess(["/usr/bin/systemctl"], 0)
+    with (
+        patch("shutil.which", return_value="/usr/bin/systemctl"),
+        patch("subprocess.run", return_value=active_proc) as mock_run,
+    ):
+        assert _service_is_active("mosquitto.service") is True
+    mock_run.assert_called_once_with(
+        ["/usr/bin/systemctl", "is-active", "--quiet", "mosquitto.service"],
+        check=False,
+        capture_output=True,
+    )
+
+
+def test_user_exists_in_passwords_direct_read_and_sudo_fallback_logging(tmp_path):
+    logger = MagicMock(spec=logging.Logger)
+    passwords = tmp_path / "passwords"
+    passwords.write_text("nuki:hash1\nsesami:hash2\n")
+
+    # Directly readable: checks without sudo or extra log
+    assert _user_exists_in_passwords(str(passwords), "sesami", ["sudo"], logger) is True
+    assert _user_exists_in_passwords(str(passwords), "android", ["sudo"], logger) is False
+    logger.info.assert_not_called()
+
+    # Unreadable (PermissionError): logs clearly before invoking sudo grep
+    grep_found = subprocess.CompletedProcess(["sudo", "grep"], 0)
+    with (
+        patch("builtins.open", side_effect=PermissionError("permission denied")),
+        patch("subprocess.run", return_value=grep_found) as mock_run,
+    ):
+        assert _user_exists_in_passwords("/etc/mosquitto/passwords", "sesami", ["sudo"], logger) is True
+
+    logger.info.assert_called_once_with(
+        "checking if user '%s' exists in '%s' (requires sudo)",
+        "sesami",
+        "/etc/mosquitto/passwords",
+    )
+    mock_run.assert_called_once_with(
+        ["sudo", "grep", "-q", "^sesami:", "/etc/mosquitto/passwords"],
+        check=False,
+        capture_output=True,
+    )
