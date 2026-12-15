@@ -12,6 +12,7 @@ import tempfile
 from logging import Logger
 
 from nuki_sesami.error import SesamiArgError, SesamiEnvError
+from nuki_sesami.mosquitto import mosquitto_setup
 from nuki_sesami.state import PushbuttonLogic
 from nuki_sesami.util import get_config_path, get_prefix, getlogger, run
 from nuki_sesami.web.auth import create_web_auth_record
@@ -476,8 +477,8 @@ def build_parser(version: str) -> argparse.ArgumentParser:
 
     parser.add_argument(
         "action",
-        help="Setup, inspect status of, remove services, or create an env template file",
-        choices=["setup", "remove", "status", "env"],
+        help="Setup, inspect status of, remove services, create an env template, or configure Mosquitto",
+        choices=["setup", "remove", "status", "env", "mosquitto"],
     )
     parser.add_argument(
         "-e",
@@ -704,6 +705,8 @@ def main():
             services_status(logger, args.dryrun, include_web=args.web)
         elif args.action == "env":
             env_file_create(logger, args.env_file, force=args.force)
+        elif args.action == "mosquitto":
+            mosquitto_setup(logger, port=args.port, sesami_user=args.username or "sesami", dryrun=args.dryrun)
         else:
             services_create(logger, cpath, args)
     except KeyboardInterrupt:

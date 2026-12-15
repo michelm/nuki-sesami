@@ -1,0 +1,302 @@
+import logging
+import subprocess
+from unittest.mock import MagicMock, patch
+
+import pytest
+
+from nuki_sesami.mosquitto import inspect_mosquitto_config, mosquitto_setup
+
+
+def test_inspect_mosquitto_config_parses_main_and_dropins(tmp_path):
+    conf_file = tmp_path / "mosquitto.conf"
+    conf_dir = tmp_path / "conf.d"
+    conf_dir.mkdir()
+
+    conf_file.write_text("# main config\ninclude_dir /etc/mosquitto/conf.d\nlistener 1883 0.0.0.0\n")
+    (conf_dir / "10-auth.conf").write_text(
+        "allow_anonymous false\npassword_file /etc/mosquitto/custom_passwd\nacl_file /etc/mosquitto/acl\n"
+    )
+
+    info = inspect_mosquitto_config(str(conf_file), str(conf_dir))
+    assert info.has_listener(1883) is True
+    assert info.has_listener(8883) is False
+    assert info.unique_password_files == ["/etc/mosquitto/custom_passwd"]
+    assert info.allow_anonymous == [(False, str(conf_dir / "10-auth.conf"))]
+    assert info.acl_files == [("/etc/mosquitto/acl", str(conf_dir / "10-auth.conf"))]
+    assert info.complex_setup_reason is None
+
+
+def test_mosquitto_setup_fresh_install_creates_passwords_and_dropin(tmp_path):
+    conf_file = tmp_path / "mosquitto.conf"
+    conf_dir = tmp_path / "conf.d"
+    conf_dir.mkdir()
+    conf_file.write_text("include_dir /etc/mosquitto/conf.d\n")
+    dropin = conf_dir / "nuki-sesami.conf"
+
+    logger = MagicMock(spec=logging.Logger)
+    interactive_cmds: list[list[str]] = []
+    installed_content: dict[str, str] = {}
+
+    def fake_run(cmd, *_args, **_kwargs):
+        if "install" in cmd and "apt-get" not in cmd:
+            with open(cmd[-2], encoding="utf-8") as f:
+                installed_content["text"] = f.read()
+
+    with (
+        patch("os.geteuid", return_value=1000),
+        patch("nuki_sesami.mosquitto._mosquitto_binaries_present", return_value=False),
+        patch("nuki_sesami.mosquitto._file_is_nonempty", return_value=False),
+        patch("nuki_sesami.mosquitto._user_exists_in_passwords", return_value=False),
+        patch(
+            "nuki_sesami.mosquitto._run_interactive", side_effect=lambda cmd, *_a, **_kw: interactive_cmds.append(cmd)
+        ),
+        patch("nuki_sesami.mosquitto.run", side_effect=fake_run) as mock_run,
+    ):
+        mosquitto_setup(
+            logger,
+            port=1883,
+            sesami_user="sesami",
+            dryrun=False,
+            conf_file=str(conf_file),
+            conf_dir=str(conf_dir),
+            dropin_file=str(dropin),
+        )
+
+    assert interactive_cmds == [
+        ["sudo", "mosquitto_passwd", "-c", "/etc/mosquitto/passwords", "nuki"],
+        ["sudo", "mosquitto_passwd", "/etc/mosquitto/passwords", "sesami"],
+        ["sudo", "mosquitto_passwd", "/etc/mosquitto/passwords", "android"],
+    ]
+    assert "listener 1883\n" in installed_content["text"]
+    assert "allow_anonymous false\n" in installed_content["text"]
+    assert "password_file /etc/mosquitto/passwords\n" in installed_content["text"]
+
+    mock_run.assert_any_call(["sudo", "apt-get", "update"], logger, check=True, dryrun=False)
+    mock_run.assert_any_call(
+        ["sudo", "apt-get", "install", "-y", "mosquitto", "mosquitto-clients"], logger, check=True, dryrun=False
+    )
+    mock_run.assert_any_call(
+        ["sudo", "chown", "root:mosquitto", "/etc/mosquitto/passwords"], logger, check=True, dryrun=False
+    )
+    mock_run.assert_any_call(["sudo", "chmod", "0640", "/etc/mosquitto/passwords"], logger, check=True, dryrun=False)
+    mock_run.assert_any_call(["sudo", "systemctl", "restart", "mosquitto.service"], logger, check=True, dryrun=False)
+    mock_run.assert_any_call(
+        ["sudo", "systemctl", "status", "--no-pager", "mosquitto.service"], logger, check=False, dryrun=False
+    )
+
+
+def test_mosquitto_setup_existing_install_is_idempotent_noop(tmp_path):
+    conf_file = tmp_path / "mosquitto.conf"
+    conf_dir = tmp_path / "conf.d"
+    conf_dir.mkdir()
+    conf_file.write_text("listener 1883\nallow_anonymous false\npassword_file /etc/mosquitto/passwords\n")
+    dropin = conf_dir / "nuki-sesami.conf"
+
+    logger = MagicMock(spec=logging.Logger)
+    with (
+        patch("os.geteuid", return_value=0),
+        patch("nuki_sesami.mosquitto._mosquitto_binaries_present", return_value=True),
+        patch("nuki_sesami.mosquitto._file_is_nonempty", return_value=True),
+        patch("nuki_sesami.mosquitto._user_exists_in_passwords", return_value=True),
+        patch("nuki_sesami.mosquitto._service_is_active", return_value=True),
+        patch("nuki_sesami.mosquitto._run_interactive") as mock_interactive,
+        patch("nuki_sesami.mosquitto.run") as mock_run,
+    ):
+        mosquitto_setup(
+            logger,
+            port=1883,
+            sesami_user="sesami",
+            dryrun=False,
+            conf_file=str(conf_file),
+            conf_dir=str(conf_dir),
+            dropin_file=str(dropin),
+        )
+
+    mock_interactive.assert_not_called()
+    assert not dropin.exists()
+    called_cmds = [call.args[0] for call in mock_run.call_args_list]
+    assert called_cmds == [
+        ["systemctl", "enable", "mosquitto.service"],
+        ["systemctl", "status", "--no-pager", "mosquitto.service"],
+    ]
+
+
+def test_mosquitto_setup_shared_broker_reuses_password_file_and_reloads(tmp_path):
+    conf_file = tmp_path / "mosquitto.conf"
+    conf_dir = tmp_path / "conf.d"
+    conf_dir.mkdir()
+    conf_file.write_text("include_dir /etc/mosquitto/conf.d\n")
+    (conf_dir / "homeassistant.conf").write_text(
+        "listener 1883\nallow_anonymous false\npassword_file /etc/mosquitto/ha_passwd\nacl_file /etc/mosquitto/acl\n"
+    )
+    dropin = conf_dir / "nuki-sesami.conf"
+
+    logger = MagicMock(spec=logging.Logger)
+    interactive_cmds: list[list[str]] = []
+
+    def user_exists(_path, username, _sudo):
+        return username == "nuki"
+
+    with (
+        patch("os.geteuid", return_value=0),
+        patch("nuki_sesami.mosquitto._mosquitto_binaries_present", return_value=True),
+        patch("nuki_sesami.mosquitto._file_is_nonempty", return_value=True),
+        patch("nuki_sesami.mosquitto._user_exists_in_passwords", side_effect=user_exists),
+        patch("nuki_sesami.mosquitto._service_is_active", return_value=True),
+        patch(
+            "nuki_sesami.mosquitto._run_interactive", side_effect=lambda cmd, *_a, **_kw: interactive_cmds.append(cmd)
+        ),
+        patch("nuki_sesami.mosquitto.run") as mock_run,
+    ):
+        mosquitto_setup(
+            logger,
+            port=1883,
+            sesami_user="my-sesami",
+            dryrun=False,
+            conf_file=str(conf_file),
+            conf_dir=str(conf_dir),
+            dropin_file=str(dropin),
+        )
+
+    # Reused shared password_file and only added missing users (no -c!)
+    assert interactive_cmds == [
+        ["mosquitto_passwd", "/etc/mosquitto/ha_passwd", "my-sesami"],
+        ["mosquitto_passwd", "/etc/mosquitto/ha_passwd", "android"],
+    ]
+    # Reloaded via SIGHUP instead of restarting; no chown/chmod/install drop-in
+    called_cmds = [call.args[0] for call in mock_run.call_args_list]
+    assert ["systemctl", "reload", "mosquitto.service"] in called_cmds
+    assert ["systemctl", "restart", "mosquitto.service"] not in called_cmds
+    assert not any("chown" in cmd or "chmod" in cmd or "install" in cmd for cmd in called_cmds)
+    # Warned about existing acl_file
+    logger.warning.assert_called_once()
+    assert "/etc/mosquitto/acl" in str(logger.warning.call_args)
+
+
+def test_mosquitto_setup_warns_when_listener_exists_without_password_file(tmp_path):
+    conf_file = tmp_path / "mosquitto.conf"
+    conf_dir = tmp_path / "conf.d"
+    conf_dir.mkdir()
+    conf_file.write_text("listener 1883\nallow_anonymous true\n")
+    dropin = conf_dir / "nuki-sesami.conf"
+
+    logger = MagicMock(spec=logging.Logger)
+    with (
+        patch("os.geteuid", return_value=0),
+        patch("nuki_sesami.mosquitto._mosquitto_binaries_present", return_value=True),
+        patch("nuki_sesami.mosquitto._file_is_nonempty", return_value=True),
+        patch("nuki_sesami.mosquitto._user_exists_in_passwords", return_value=True),
+        patch("nuki_sesami.mosquitto._service_is_active", return_value=True),
+        patch("nuki_sesami.mosquitto._run_interactive"),
+        patch("nuki_sesami.mosquitto.run") as mock_run,
+    ):
+        mosquitto_setup(
+            logger,
+            port=1883,
+            dryrun=False,
+            conf_file=str(conf_file),
+            conf_dir=str(conf_dir),
+            dropin_file=str(dropin),
+        )
+
+    logger.warning.assert_called_once()
+    assert "without a password_file" in logger.warning.call_args.args[0]
+    called_cmds = [call.args[0] for call in mock_run.call_args_list]
+    assert not any("install" in cmd for cmd in called_cmds)
+
+
+@pytest.mark.parametrize(
+    ("conf_text", "expected_match"),
+    [
+        ("auth_plugin /usr/lib/mosquitto_go_auth.so\n", "auth plugin"),
+        ("plugin /usr/lib/mosquitto_dynamic_security.so\n", "auth plugin"),
+        ("per_listener_settings true\n", "per_listener_settings"),
+        ("password_file /etc/mosquitto/a\npassword_file /etc/mosquitto/b\n", "multiple password_file"),
+    ],
+)
+def test_mosquitto_setup_refuses_complex_shared_brokers(tmp_path, conf_text, expected_match):
+    conf_file = tmp_path / "mosquitto.conf"
+    conf_dir = tmp_path / "conf.d"
+    conf_dir.mkdir()
+    conf_file.write_text(conf_text)
+
+    logger = MagicMock(spec=logging.Logger)
+    with (
+        patch("os.geteuid", return_value=0),
+        patch("nuki_sesami.mosquitto._mosquitto_binaries_present", return_value=True),
+        patch("nuki_sesami.mosquitto._run_interactive") as mock_interactive,
+        patch("nuki_sesami.mosquitto.run"),
+        pytest.raises(RuntimeError, match=expected_match),
+    ):
+        mosquitto_setup(
+            logger,
+            conf_file=str(conf_file),
+            conf_dir=str(conf_dir),
+            dropin_file=str(conf_dir / "nuki-sesami.conf"),
+        )
+
+    mock_interactive.assert_not_called()
+
+
+def test_mosquitto_setup_rolls_back_dropin_on_restart_failure(tmp_path):
+    conf_file = tmp_path / "mosquitto.conf"
+    conf_dir = tmp_path / "conf.d"
+    conf_dir.mkdir()
+    conf_file.write_text("include_dir /etc/mosquitto/conf.d\n")
+    dropin = str(conf_dir / "nuki-sesami.conf")
+
+    logger = MagicMock(spec=logging.Logger)
+    restart_calls = 0
+
+    def fake_run(cmd, *_args, **kwargs):
+        nonlocal restart_calls
+        if cmd == ["systemctl", "restart", "mosquitto.service"] and kwargs.get("check"):
+            restart_calls += 1
+            raise subprocess.CalledProcessError(1, cmd)
+
+    with (
+        patch("os.geteuid", return_value=0),
+        patch("nuki_sesami.mosquitto._mosquitto_binaries_present", return_value=True),
+        patch("nuki_sesami.mosquitto._file_is_nonempty", return_value=True),
+        patch("nuki_sesami.mosquitto._user_exists_in_passwords", return_value=True),
+        patch("nuki_sesami.mosquitto.run", side_effect=fake_run) as mock_run,
+        pytest.raises(subprocess.CalledProcessError),
+    ):
+        mosquitto_setup(
+            logger,
+            conf_file=str(conf_file),
+            conf_dir=str(conf_dir),
+            dropin_file=dropin,
+        )
+
+    assert restart_calls == 1
+    mock_run.assert_any_call(["rm", "-f", dropin], logger, check=False, dryrun=False)
+    mock_run.assert_any_call(["systemctl", "restart", "mosquitto.service"], logger, check=False, dryrun=False)
+
+
+def test_mosquitto_setup_dryrun_makes_no_changes(tmp_path):
+    conf_file = tmp_path / "mosquitto.conf"
+    conf_dir = tmp_path / "conf.d"
+    conf_dir.mkdir()
+    conf_file.write_text("include_dir /etc/mosquitto/conf.d\n")
+    dropin = conf_dir / "nuki-sesami.conf"
+
+    logger = MagicMock(spec=logging.Logger)
+    with (
+        patch("os.geteuid", return_value=0),
+        patch("nuki_sesami.mosquitto._mosquitto_binaries_present", return_value=True),
+        patch("nuki_sesami.mosquitto._file_is_nonempty", return_value=False),
+        patch("subprocess.run") as mock_subproc,
+        patch("nuki_sesami.mosquitto.run") as mock_run,
+    ):
+        mosquitto_setup(
+            logger,
+            dryrun=True,
+            conf_file=str(conf_file),
+            conf_dir=str(conf_dir),
+            dropin_file=str(dropin),
+        )
+
+    mock_subproc.assert_not_called()
+    assert not dropin.exists()
+    assert all(call.kwargs.get("dryrun") is True for call in mock_run.call_args_list)

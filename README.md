@@ -46,17 +46,18 @@ pip3 install "nuki-sesami[web]"
 
 ### 2. Mosquitto MQTT broker
 
-Use the provided [setup-mosquitto.sh](https://github.com/michelm/nuki-sesami/blob/main/setup-mosquitto.sh) helper script to install and configure Mosquitto on the Raspberry Pi:
+With the virtual environment activated, install and configure Mosquitto on the Raspberry Pi using `nuki-sesami-admin mosquitto` (pass `--dryrun` first on a shared broker to preview actions):
 
 ```bash
-./setup-mosquitto.sh
+nuki-sesami-admin mosquitto
 ```
 
-The script is idempotent and performs the following steps:
+The command is idempotent and safe for shared Debian/Raspberry Pi Mosquitto brokers:
 
-- Installs `mosquitto` and `mosquitto-clients` and enables `mosquitto.service`.
-- Creates `/etc/mosquitto/passwords` (mode `0640`, `root:mosquitto`) and prompts for passwords for the `nuki`, `sesami`, and `android` users if they do not already exist.
-- Configures `/etc/mosquitto/mosquitto.conf` with `listener 1883`, `allow_anonymous false`, and `password_file /etc/mosquitto/passwords`, then restarts and verifies `mosquitto.service`.
+- Installs `mosquitto` and `mosquitto-clients` (if missing) and enables `mosquitto.service`.
+- Inspects `/etc/mosquitto/mosquitto.conf` and `/etc/mosquitto/conf.d/*.conf` first; refuses to auto-edit if external auth plugins, `per_listener_settings true`, or multiple `password_file` directives are configured, and warns if an `acl_file` is present.
+- Reuses any existing `password_file` (or creates `/etc/mosquitto/passwords`, mode `0640`, `root:mosquitto`) and interactively prompts via `mosquitto_passwd` only for missing users (`nuki`, `sesami` / `-U`, `android`).
+- On a fresh Mosquitto install, writes `/etc/mosquitto/conf.d/nuki-sesami.conf` (`listener 1883`, `allow_anonymous false`, `password_file /etc/mosquitto/passwords`) with automatic rollback if restart fails; on an already-configured broker, leaves listener config untouched and reloads credentials with `systemctl reload` so existing clients stay connected.
 
 ### 3. Nuki smart lock MQTT configuration
 
@@ -178,7 +179,7 @@ The package installs following commands:
 | `nuki-sesami` | Main electric door controller daemon (GPIO + MQTT) |
 | `nuki-sesami-bluez` | Bluetooth RFCOMM-to-MQTT bridge for the smartphone app |
 | `nuki-sesami-web` | *(Optional)* Web UI (HTTP + SSE-to-MQTT) for door control and live status |
-| `nuki-sesami-admin` | `setup`, `status`, `remove` systemd units, or generate `env` template |
+| `nuki-sesami-admin` | `setup`, `status`, `remove` systemd units, generate `env` template, or configure `mosquitto` |
 | `nuki-sesami-bluetest` | Bluetooth test client mimicking the smartphone app |
 
 ### Default GPIO pins and timers

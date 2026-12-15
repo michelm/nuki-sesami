@@ -576,6 +576,20 @@ def test_build_parser_env_action():
     setup_args = parser.parse_args(["setup", "--no-env-file"])
     assert setup_args.no_env_file is True
 
+    mosq_args = parser.parse_args(["mosquitto", "-p", "1884", "-U", "custom", "--dryrun"])
+    assert mosq_args.action == "mosquitto"
+    assert mosq_args.port == 1884
+    assert mosq_args.username == "custom"
+    assert mosq_args.dryrun is True
+
+
+def test_build_parser_version_without_action(capsys):
+    parser = build_parser("3.0.0")
+    with pytest.raises(SystemExit) as exc_info:
+        parser.parse_args(["--version"])
+    assert exc_info.value.code == 0
+    assert capsys.readouterr().out.strip() == "3.0.0"
+
 
 def test_parse_and_load_env_file(tmp_path):
     env_file = tmp_path / "nuki-sesami.env"
