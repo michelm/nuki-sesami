@@ -10,13 +10,15 @@ import sys
 import tempfile
 from logging import Logger
 
-from nuki_sesami.error import SesamiArgError
+from nuki_sesami.error import SesamiArgError, SesamiEnvError
 from nuki_sesami.state import PushbuttonLogic
 from nuki_sesami.util import get_config_path, get_prefix, getlogger, run
 from nuki_sesami.web.auth import create_web_auth_record
 
 SYSTEMD_UNIT_DIR = "/etc/systemd/system"
 LEGACY_SYSTEMD_UNIT_DIR = "/lib/systemd/system"
+MQTT_AUTH_ENV = "NUKI_SESAMI_PASSWORD"
+WEB_AUTH_ENV = "NUKI_SESAMI_WEB_PASSWORD"
 
 SYSTEMD_TEMPLATE = """[Unit]
 Description={description}
@@ -141,7 +143,7 @@ def auth_file_create(logger: Logger, cpath: str, username: str | None, password:
         raise SesamiArgError(["-U", "--username"])
 
     if not password:
-        raise SesamiArgError(["-P", "--password"])
+        raise SesamiEnvError(MQTT_AUTH_ENV)
 
     auth = {"username": username, "password": password}
     fname = _write_json_atomic(cpath, "auth.json", auth, stat.S_IRUSR)
@@ -154,7 +156,7 @@ def web_auth_file_create(logger: Logger, cpath: str, username: str | None, passw
         raise SesamiArgError(["--web-username"])
 
     if not password:
-        raise SesamiArgError(["--web-password"])
+        raise SesamiEnvError(WEB_AUTH_ENV)
 
     auth = create_web_auth_record(username, password)
     fname = _write_json_atomic(cpath, "web-auth.json", auth, stat.S_IRUSR)
@@ -236,7 +238,7 @@ def services_create(logger: Logger, cpath: str, args: argparse.Namespace) -> Non
     * cpath: str, the configuration path; e.g. '/etc/nuki-sesami'
     * args: argparse.Namespace, the command line arguments
     """
-    password = args.password or os.environ.get("NUKI_SESAMI_PASSWORD")
+    password = os.environ.get(MQTT_AUTH_ENV)
     config_file_create(logger, cpath, args)
     auth_file_create(logger, cpath, args.username, password)
     clients_file_create(logger, cpath)
@@ -244,7 +246,7 @@ def services_create(logger: Logger, cpath: str, args: argparse.Namespace) -> Non
     systemd_service_create(logger, cpath, "nuki-sesami-bluez", args.dryrun)
     if getattr(args, "web", False):
         web_username = getattr(args, "web_username", None)
-        web_password = getattr(args, "web_password", None) or os.environ.get("NUKI_SESAMI_WEB_PASSWORD")
+        web_password = os.environ.get(WEB_AUTH_ENV)
         if web_username or web_password:
             web_auth_file_create(logger, cpath, web_username, web_password)
         systemd_service_create(logger, cpath, "nuki-sesami-web", args.dryrun)
@@ -299,11 +301,10 @@ def main():
         type=str,
     )
     parser.add_argument("-p", "--port", help="mqtt broker port number", default=1883, type=int)
-    parser.add_argument("-U", "--username", help="mqtt authentication username", default=None, type=str)
     parser.add_argument(
-        "-P",
-        "--password",
-        help="mqtt authentication secret (or NUKI_SESAMI_PASSWORD env var)",
+        "-U",
+        "--username",
+        help="mqtt authentication username (password via NUKI_SESAMI_PASSWORD env var)",
         default=None,
         type=str,
     )
@@ -340,10 +341,9 @@ def main():
     parser.add_argument("--web", help="install and enable the optional nuki-sesami-web service", action="store_true")
     parser.add_argument("--web-host", help="bind host/IP for nuki-sesami-web", default="127.0.0.1", type=str)
     parser.add_argument("--web-port", help="TCP listen port for nuki-sesami-web", default=8080, type=int)
-    parser.add_argument("--web-username", help="web UI authentication username", default=None, type=str)
     parser.add_argument(
-        "--web-password",
-        help="web UI authentication password (or NUKI_SESAMI_WEB_PASSWORD env var)",
+        "--web-username",
+        help="web UI authentication username (password via NUKI_SESAMI_WEB_PASSWORD env var)",
         default=None,
         type=str,
     )

@@ -18,7 +18,7 @@ from nuki_sesami.admin import (
     systemd_service_remove,
     web_auth_file_create,
 )
-from nuki_sesami.error import SesamiArgError
+from nuki_sesami.error import SesamiArgError, SesamiEnvError
 from nuki_sesami.web.auth import load_web_auth
 
 
@@ -112,7 +112,7 @@ def test_auth_file_create_missing_args(tmp_path):
     with pytest.raises(SesamiArgError):
         auth_file_create(logger, str(tmp_path), None, "secret")
 
-    with pytest.raises(SesamiArgError):
+    with pytest.raises(SesamiEnvError, match="NUKI_SESAMI_PASSWORD"):
         auth_file_create(logger, str(tmp_path), "sesami", "")
 
 
@@ -337,7 +337,7 @@ def test_services_remove():
 
 def test_services_create_uses_password_env_var(tmp_path):
     logger = logging.getLogger("test-admin")
-    args = _make_setup_args(username="sesami", password=None, dryrun=True)
+    args = _make_setup_args(username="sesami", dryrun=True)
 
     with (
         patch.dict(os.environ, {"NUKI_SESAMI_PASSWORD": "env-secret"}, clear=False),
@@ -348,6 +348,17 @@ def test_services_create_uses_password_env_var(tmp_path):
     auth_file = tmp_path / "auth.json"
     assert json.loads(auth_file.read_text()) == {"username": "sesami", "password": "env-secret"}
     assert mock_service_create.call_count == 2
+
+
+def test_services_create_requires_password_env_var(tmp_path):
+    logger = logging.getLogger("test-admin")
+    args = _make_setup_args(username="sesami", dryrun=True)
+
+    with (
+        patch.dict(os.environ, {"NUKI_SESAMI_PASSWORD": ""}, clear=False),
+        pytest.raises(SesamiEnvError, match="NUKI_SESAMI_PASSWORD"),
+    ):
+        services_create(logger, str(tmp_path), args)
 
 
 def test_web_auth_file_create(tmp_path):
@@ -361,10 +372,10 @@ def test_web_auth_file_create(tmp_path):
     assert loaded.verify("webuser", "webpass") is True
     assert loaded.verify("webuser", "wrong") is False
 
-    with pytest.raises(SesamiArgError):
+    with pytest.raises(SesamiArgError, match="--web-username"):
         web_auth_file_create(logger, str(tmp_path), None, "webpass")
 
-    with pytest.raises(SesamiArgError):
+    with pytest.raises(SesamiEnvError, match="NUKI_SESAMI_WEB_PASSWORD"):
         web_auth_file_create(logger, str(tmp_path), "webuser", "")
 
 
@@ -372,17 +383,19 @@ def test_services_create_with_web(tmp_path):
     logger = logging.getLogger("test-admin")
     args = _make_setup_args(
         username="sesami",
-        password="mqtt-secret",
         dryrun=True,
         web=True,
         web_host="127.0.0.1",
         web_port=8088,
         web_username="admin",
-        web_password=None,
     )
 
     with (
-        patch.dict(os.environ, {"NUKI_SESAMI_WEB_PASSWORD": "web-env-secret"}, clear=False),
+        patch.dict(
+            os.environ,
+            {"NUKI_SESAMI_PASSWORD": "mqtt-secret", "NUKI_SESAMI_WEB_PASSWORD": "web-env-secret"},
+            clear=False,
+        ),
         patch("nuki_sesami.admin.systemd_service_create") as mock_service_create,
     ):
         services_create(logger, str(tmp_path), args)
