@@ -131,7 +131,7 @@ What this does:
 - `nuki-sesami-admin env` pre-fills `NUKI_SESAMI_BLUE_MACADDR` automatically from `bluetoothctl list` when available (run `bluetoothctl list` manually if left blank).
 - `nuki-sesami-admin setup` writes `config.json`, `auth.json` (`0400`), and `clients.json` into `~/.config/nuki-sesami/`, then installs, enables, and restarts `nuki-sesami.service` and `nuki-sesami-bluez.service` running as your user (with `SupplementaryGroups=gpio` / `bluetooth`, `NoNewPrivileges=true`, and `PrivateTmp=true`).
 - To also enable the optional **Web UI**, make sure you installed `"nuki-sesami[web]"` in Step 1 and uncomment `NUKI_SESAMI_WEB=1`, `NUKI_SESAMI_WEB_USERNAME`, and `NUKI_SESAMI_WEB_PASSWORD` in `~/.config/nuki-sesami/setup.env` before running `setup` (this also writes `web-auth.json` (`0400`) and installs `nuki-sesami-web.service` with no extra device groups).
-- Pass `--dryrun` to test without modifying systemd, or run `nuki-sesami-admin remove` to stop, disable, and remove all installed services.
+- Pass `--dryrun` to preview all generated files and commands without making changes, `--no-systemd` to write only the configuration files without installing systemd services, or run `nuki-sesami-admin remove` to stop, disable, and remove all installed services.
 
 ### 5. Pair Bluetooth smartphones *(optional)*
 

@@ -563,6 +563,62 @@ def test_services_create_dryrun_writes_nothing_and_redacts_secrets(tmp_path):
     assert '"hash": "***"' in logged
 
 
+def test_services_create_no_systemd_writes_only_config_files(tmp_path):
+    logger = MagicMock(spec=logging.Logger)
+    args = _make_setup_args(
+        username="sesami",
+        dryrun=False,
+        no_systemd=True,
+        web=True,
+        web_host="127.0.0.1",
+        web_port=8088,
+        web_username="admin",
+    )
+
+    with (
+        patch.dict(
+            os.environ,
+            {"NUKI_SESAMI_PASSWORD": "mqtt-secret", "NUKI_SESAMI_WEB_PASSWORD": "web-env-secret"},
+            clear=False,
+        ),
+        patch("nuki_sesami.admin.systemd_service_create") as mock_service_create,
+        patch("subprocess.run") as mock_subproc,
+    ):
+        services_create(logger, str(tmp_path), args)
+
+    assert (tmp_path / "config.json").is_file()
+    assert (tmp_path / "auth.json").is_file()
+    assert (tmp_path / "clients.json").is_file()
+    assert (tmp_path / "web-auth.json").is_file()
+    mock_service_create.assert_not_called()
+    mock_subproc.assert_not_called()
+    logger.info.assert_any_call("skipping systemd service installation (--no-systemd)")
+
+
+def test_services_create_no_systemd_dryrun(tmp_path):
+    logger = MagicMock(spec=logging.Logger)
+    args = _make_setup_args(
+        username="sesami",
+        dryrun=True,
+        no_systemd=True,
+        web=False,
+    )
+
+    with (
+        patch.dict(os.environ, {"NUKI_SESAMI_PASSWORD": "mqtt-secret"}, clear=False),
+        patch("nuki_sesami.admin.systemd_service_create") as mock_service_create,
+    ):
+        services_create(logger, str(tmp_path), args)
+
+    assert list(tmp_path.iterdir()) == []
+    mock_service_create.assert_not_called()
+    logged = "\n".join(call.args[0] % call.args[1:] for call in logger.info.call_args_list)
+    assert "config.json" in logged
+    assert "auth.json" in logged
+    assert "clients.json" in logged
+    assert "nuki-sesami.service" not in logged
+
+
 def test_env_file_create_dryrun_writes_nothing(tmp_path):
     logger = MagicMock(spec=logging.Logger)
     env_file = tmp_path / "setup.env"
@@ -677,6 +733,10 @@ def test_build_parser_env_action():
 
     setup_args = parser.parse_args(["setup", "--no-env-file"])
     assert setup_args.no_env_file is True
+    assert setup_args.no_systemd is False
+
+    no_systemd_args = parser.parse_args(["setup", "--no-systemd"])
+    assert no_systemd_args.no_systemd is True
 
     mosq_args = parser.parse_args(["mosquitto", "-p", "1884", "-U", "custom", "--dryrun"])
     assert mosq_args.action == "mosquitto"

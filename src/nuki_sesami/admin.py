@@ -552,10 +552,18 @@ def services_create(logger: Logger, cpath: str, args: argparse.Namespace) -> Non
 
     service_user = getattr(args, "service_user", None)
     service_group = getattr(args, "service_group", None)
+    no_systemd = bool(getattr(args, "no_systemd", False))
 
     config_file_create(logger, cpath, args, dryrun=args.dryrun)
     auth_file_create(logger, cpath, args.username, password, dryrun=args.dryrun)
     clients_file_create(logger, cpath, dryrun=args.dryrun)
+    if web_enabled:
+        web_auth_file_create(logger, cpath, web_username, web_password, dryrun=args.dryrun)
+
+    if no_systemd:
+        logger.info("skipping systemd service installation (--no-systemd)")
+        return
+
     systemd_service_create(
         logger, cpath, "nuki-sesami", args.dryrun, service_user=service_user, service_group=service_group
     )
@@ -563,7 +571,6 @@ def services_create(logger: Logger, cpath: str, args: argparse.Namespace) -> Non
         logger, cpath, "nuki-sesami-bluez", args.dryrun, service_user=service_user, service_group=service_group
     )
     if web_enabled:
-        web_auth_file_create(logger, cpath, web_username, web_password, dryrun=args.dryrun)
         systemd_service_create(
             logger, cpath, "nuki-sesami-web", args.dryrun, service_user=service_user, service_group=service_group
         )
@@ -626,6 +633,11 @@ def build_parser(version: str) -> argparse.ArgumentParser:
     parser.add_argument(
         "--no-env-file",
         help="do not load ~/.config/nuki-sesami/setup.env automatically",
+        action="store_true",
+    )
+    parser.add_argument(
+        "--no-systemd",
+        help="only create configuration files; skip installing systemd services (used with 'setup' action)",
         action="store_true",
     )
     parser.add_argument(
@@ -788,7 +800,12 @@ def build_parser(version: str) -> argparse.ArgumentParser:
         default=_env_str("NUKI_SESAMI_WEB_USERNAME"),
         type=str,
     )
-    parser.add_argument("-R", "--dryrun", help="dummy systemd installation", action="store_true")
+    parser.add_argument(
+        "-R",
+        "--dryrun",
+        help="preview changes without writing files or running commands",
+        action="store_true",
+    )
     parser.add_argument("-V", "--verbose", help="be verbose", action="store_true")
     parser.add_argument("-v", "--version", help="print version and exit", action="version", version=version)
     return parser
@@ -810,8 +827,10 @@ def _log_action_args(logger: Logger, version: str, cpath: str, args: argparse.Na
     elif args.action == "setup":
         default_user, default_group = _default_service_user_group()
         logger.debug("config-path       : %s", cpath)
-        logger.debug("service.user      : %s", args.service_user or default_user)
-        logger.debug("service.group     : %s", args.service_group or default_group)
+        logger.debug("systemd           : %s", not args.no_systemd)
+        if not args.no_systemd:
+            logger.debug("service.user      : %s", args.service_user or default_user)
+            logger.debug("service.group     : %s", args.service_group or default_group)
         logger.debug("nuki.device       : %s", args.device)
         logger.debug("mqtt.host         : %s", args.host)
         logger.debug("mqtt.port         : %i", args.port)
