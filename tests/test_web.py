@@ -351,6 +351,6 @@ def test_mqtt_worker_subscribes_and_clears_on_disconnect():
         assert agent.connected is False
         assert "sesami/3807B7EC/version" in fake_client.subscribed
         assert "nuki/3807B7EC/state" in fake_client.subscribed
-        logger.error.assert_called_once_with("mqtt connection failed (attempt %i)", 1)
+        logger.error.assert_called_once_with("[mqtt] connection failed (attempt %i)", 1)
 
     asyncio.run(run_test())

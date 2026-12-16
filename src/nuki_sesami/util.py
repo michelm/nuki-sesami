@@ -137,6 +137,6 @@ async def mqtt_retry_loop(logger: Logger, interval: int = 5):
     while True:
         attempt += 1
         if attempt > 1:
-            logger.info("retry connection in %i seconds (attempt %i)", interval, attempt)
+            logger.info("[mqtt] retry connection in %i seconds (attempt %i)", interval, attempt)
             await asyncio.sleep(interval)
         yield attempt

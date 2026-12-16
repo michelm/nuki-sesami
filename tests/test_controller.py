@@ -122,8 +122,8 @@ def test_controller_activate_retries_on_mqtt_error():
     assert fake_door.clear_mqtt.call_count == 2
     fake_door.deactivate.assert_called_once()
     assert logger.error.call_count == 2
-    logger.error.assert_any_call("mqtt connection failed (attempt %i)", 1)
-    logger.error.assert_any_call("mqtt connection failed (attempt %i)", 2)
+    logger.error.assert_any_call("[mqtt] connection failed (attempt %i)", 1)
+    logger.error.assert_any_call("[mqtt] connection failed (attempt %i)", 2)
 
 
 def test_controller_activate_propagates_non_mqtt_error():

@@ -123,7 +123,7 @@ class PushButton(Button):
 
 def pushbutton_pressed(button: PushButton) -> None:
     door = button.userdata
-    door.logger.info("(input) door (open/hold/close) push button %s is pressed", button.pin)
+    door.logger.info("[gpio] door (open/hold/close) push button %s is pressed", button.pin)
     door.schedule_pushbutton_pressed()
 
 
@@ -214,7 +214,7 @@ class ElectricDoor:
         """
         self._mqtt = client
         if not self._relays_initialized:
-            self.logger.info("(relay) opendoor(0), openhold(0), openclose(1)")
+            self.logger.info("[gpio] set opendoor(0), openhold(0), openclose(1)")
             self._opendoor.off()
             self._openhold_mode.off()
             self._openclose_mode.on()
@@ -283,7 +283,7 @@ class ElectricDoor:
             return
         if state == DoorState.closed:
             self._door_opened = False
-        self.logger.info("(state) %s -> %s", self._state.name, state.name)
+        self.logger.info("[state] %s -> %s", self._state.name, state.name)
         self._state = state
         self._state_changed = datetime.datetime.now(tz=datetime.UTC)
         if self._mqtt:
@@ -303,26 +303,26 @@ class ElectricDoor:
         return bool(self._openhold_mode.value)
 
     def request_lock_action(self, action: NukiLockAction) -> None:
-        self.logger.info("(lock) request action=%s", action.name)
+        self.logger.info("[lock] request action=%s", action.name)
         if self._mqtt:
             self.run_coroutine(mqtt_publish_nuki_lock_action(self._mqtt, self.nuki_device, self.logger, action))
 
     def unlatch(self) -> None:
         if self.lock == NukiLockState.unlatching:
             return
-        self.logger.info("(unlatch) state=%s, lock=%s", self.state.name, self.lock.name)
+        self.logger.info("[unlatch] state=%s, lock=%s", self.state.name, self.lock.name)
         self.request_lock_action(NukiLockAction.unlatch)
 
     def open(self, trigger: DoorOpenTrigger) -> None:
-        self.logger.info("(open) state=%s, lock=%s, trigger=%s", self.state.name, self.lock.name, trigger.name)
-        self.logger.info("(relay) opendoor(blink 1[s])")
+        self.logger.info("[open] state=%s, lock=%s, trigger=%s", self.state.name, self.lock.name, trigger.name)
+        self.logger.info("[gpio] set opendoor(blink 1[s])")
         self._opendoor.blink(on_time=1, off_time=1, n=1, background=True)
         if self._mqtt:
             self.run_coroutine(mqtt_publish_sesami_relay_opendoor_blink(self._mqtt, self.nuki_device, self.logger))
 
     def openhold(self, trigger: DoorOpenTrigger) -> None:
-        self.logger.info("(openhold) state=%s, lock=%s, trigger=%s", self.state.name, self.lock.name, trigger.name)
-        self.logger.info("(relay) openhold(1), openclose(0)")
+        self.logger.info("[openhold] state=%s, lock=%s, trigger=%s", self.state.name, self.lock.name, trigger.name)
+        self.logger.info("[gpio] set openhold(1), openclose(0)")
         self._openhold_mode.on()
         self._openclose_mode.off()
         if self._mqtt:
@@ -333,10 +333,10 @@ class ElectricDoor:
             self.run_coroutine(mqtt_publish_sesami_mode(self._mqtt, self.nuki_device, self.logger, DoorMode.openhold))
 
     def close(self) -> None:
-        self.logger.info("(close) state=%s, lock=%s", self.state.name, self.lock.name)
+        self.logger.info("[close] state=%s, lock=%s", self.state.name, self.lock.name)
         if self.lock in [NukiLockState.locked, NukiLockState.locking]:
             self.unlatch()  # was unlock in original, but unlatch is used for opening.
-        self.logger.info("(relay) openhold(0), openclose(1)")
+        self.logger.info("[gpio] set openhold(0), openclose(1)")
         self._openhold_mode.off()
         self._openclose_mode.on()
         if self._mqtt:
@@ -347,7 +347,7 @@ class ElectricDoor:
             self.run_coroutine(mqtt_publish_sesami_mode(self._mqtt, self.nuki_device, self.logger, DoorMode.openclose))
 
     def on_lock_state(self, lock: NukiLockState) -> None:
-        self.logger.info("(lock_state) %s -> %s", self.lock.name, lock.name)
+        self.logger.info("[lock_state] %s -> %s", self.lock.name, lock.name)
         self.lock = lock
         if lock == NukiLockState.unlatching:
             self.run_coroutine(timed_lock_unlatched(self, self._lock_unlatch_time))
@@ -364,14 +364,14 @@ class ElectricDoor:
             self.open(trigger)
 
     def on_lock_action(self, action: NukiLockAction) -> None:
-        self.logger.info("(lock_action) action=%s", action.name)
+        self.logger.info("[lock_action] action=%s", action.name)
         self._nuki_action = action
 
     def on_lock_action_event(
         self, action: NukiLockAction, trigger: NukiLockTrigger, auth_id: int, code_id: int, auto_unlock: int
     ) -> None:
         self.logger.info(
-            "(lock_action_event) action=%s, trigger=%s, auth-id=%i, code-id=%i, auto-unlock=%i",
+            "[lock_action_event] action=%s, trigger=%s, auth-id=%i, code-id=%i, auto-unlock=%i",
             action.name,
             trigger.name,
             auth_id,
@@ -381,7 +381,7 @@ class ElectricDoor:
         self._nuki_action_event = NukiLockActionEvent(action, trigger, auth_id, code_id, auto_unlock)
 
     def on_doorsensor_state(self, sensor: NukiDoorsensorState) -> None:
-        self.logger.info("(doorsensor_state) %s -> %s", self.sensor.name, sensor.name)
+        self.logger.info("[doorsensor_state] %s -> %s", self.sensor.name, sensor.name)
         self.sensor = sensor
         if sensor == NukiDoorsensorState.door_closed and self.state == DoorState.opened:
             self.state = DoorState.closed
@@ -409,7 +409,7 @@ class ElectricDoor:
         Arguments:
         - request: the requested door state
         """
-        self.logger.info("(door_request) state=%s, lock=%s, request=%s", self.state.name, self.lock.name, request.name)
+        self.logger.info("[door_request] state=%s, lock=%s, request=%s", self.state.name, self.lock.name, request.name)
         if request == DoorRequestState.none:
             return
         if request == DoorRequestState.open:
@@ -429,7 +429,7 @@ class ElectricDoor:
         if not self._loop.is_closed():
             self._loop.call_soon_threadsafe(self.on_pushbutton_pressed)
         else:
-            self.logger.warning("(input) ignoring pushbutton press; event loop not active")
+            self.logger.warning("[gpio] ignoring pushbutton press; event loop not active")
 
     def on_pushbutton_pressed(self) -> None:
         self._strategy.on_pushbutton_pressed(self)

@@ -305,7 +305,7 @@ async def mqtt_receiver(client: aiomqtt.Client, agent: SesamiWebAgent) -> None:
             agent.logger.warning("[mqtt] ignoring undecodable payload on %s: %s", topic, err)
             continue
 
-        agent.logger.debug("[mqtt] receive %s=%s", topic, payload)
+        agent.logger.info("[mqtt] receive %s=%s", topic, payload)
         try:
             _apply_mqtt_message(agent, device, topic, payload)
         except ValueError as err:
@@ -337,7 +337,7 @@ async def mqtt_worker(agent: SesamiWebAgent, config: SesamiConfig) -> None:
                 finally:
                     agent.clear_mqtt()
         except aiomqtt.MqttError:
-            agent.logger.error("mqtt connection failed (attempt %i)", attempt)
+            agent.logger.error("[mqtt] connection failed (attempt %i)", attempt)
 
 
 def _load_index_html() -> str:
@@ -525,6 +525,8 @@ def main() -> None:
     logger.info("nuki.device      : %s", config.nuki_device)
     logger.info("mqtt.host        : %s", config.mqtt_host)
     logger.info("mqtt.port        : %i", config.mqtt_port)
+    logger.info("mqtt.username    : %s", config.mqtt_username)
+    logger.info("mqtt.password    : %s", "set" if config.mqtt_password else "unset")
     logger.info("web.host         : %s", host)
     logger.info("web.port         : %i", port)
     logger.info("web.auth         : %s", "enabled" if auth is not None else "disabled")
@@ -539,7 +541,7 @@ def main() -> None:
     except KeyboardInterrupt:
         logger.info("program terminated; keyboard interrupt")
     except Exception:
-        logger.exception("something went wrong, exception")
+        logger.exception("unhandled exception; exiting")
         sys.exit(1)
 
 

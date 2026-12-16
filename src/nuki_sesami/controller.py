@@ -62,7 +62,7 @@ async def activate(logger: Logger, config: SesamiConfig, version: str) -> None:
                     finally:
                         door.clear_mqtt()
             except aiomqtt.MqttError:
-                logger.error("mqtt connection failed (attempt %i)", attempt)
+                logger.error("[mqtt] connection failed (attempt %i)", attempt)
     finally:
         door.deactivate()
 
@@ -111,7 +111,7 @@ def main():
     logger.info("mqtt.host        : %s", config.mqtt_host)
     logger.info("mqtt.port        : %i", config.mqtt_port)
     logger.info("mqtt.username    : %s", config.mqtt_username)
-    logger.info("mqtt.password    : %s", "***")
+    logger.info("mqtt.password    : %s", "set" if config.mqtt_password else "unset")
     logger.info("gpio.pushbutton  : %s", config.gpio_pushbutton)
     logger.info("gpio.opendoor    : %s", config.gpio_opendoor)
     logger.info("gpio.openhold    : %s", config.gpio_openhold_mode)
@@ -125,7 +125,7 @@ def main():
     except KeyboardInterrupt:
         logger.info("program terminated; keyboard interrupt")
     except Exception:
-        logger.exception("something went wrong, exception")
+        logger.exception("unhandled exception; exiting")
         sys.exit(1)
 
 

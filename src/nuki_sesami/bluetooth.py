@@ -350,7 +350,7 @@ async def activate(logger: Logger, config: SesamiConfig, version: str) -> None:
                         finally:
                             agent.clear_mqtt()
                 except aiomqtt.MqttError:
-                    logger.error("mqtt connection failed (attempt %i)", attempt)
+                    logger.error("[mqtt] connection failed (attempt %i)", attempt)
     finally:
         agent.deactivate()
 
@@ -397,7 +397,7 @@ def main():
     logger.info("mqtt.host        : %s", config.mqtt_host)
     logger.info("mqtt.port        : %i", config.mqtt_port)
     logger.info("mqtt.username    : %s", config.mqtt_username)
-    logger.info("mqtt.password    : %s", "***")
+    logger.info("mqtt.password    : %s", "set" if config.mqtt_password else "unset")
     logger.info("bluetooth.macaddr: %s", config.bluetooth_macaddr)
     logger.info("bluetooth.channel: %i", config.bluetooth_channel)
     logger.info("bluetooth.backlog: %i", config.bluetooth_backlog)
@@ -407,7 +407,7 @@ def main():
     except KeyboardInterrupt:
         logger.info("program terminated; keyboard interrupt")
     except Exception:
-        logger.exception("something went wrong, exception")
+        logger.exception("unhandled exception; exiting")
         sys.exit(1)
 
 

@@ -7,6 +7,7 @@ import socket
 import sys
 
 from nuki_sesami.state import DoorRequestState
+from nuki_sesami.util import get_logger
 
 
 async def send_alive(writer: asyncio.StreamWriter, addr: str, channel: int, logger: logging.Logger) -> None:
@@ -49,7 +50,7 @@ async def receive_status(
         data = await reader.read(1024)
         if not data:
             break
-        logger.info("recv[%s, ch=%i] status(%s)", addr, channel, data.decode())
+        logger.info("recv[%s, ch=%i] status(%s)", addr, channel, data.decode().rstrip())
         c += 1
 
 
@@ -86,19 +87,6 @@ async def sesami_bluetooth_client(
             await asyncio.gather(*tasks, return_exceptions=True)
         writer.close()
         await writer.wait_closed()
-
-
-def getlogger(name: str, level: int) -> logging.Logger:
-    logger = logging.getLogger(name)
-    logger.setLevel(level)
-    for existing in list(logger.handlers):
-        logger.removeHandler(existing)
-        existing.close()
-    handler = logging.StreamHandler(sys.stdout)
-    handler.setLevel(level)
-    handler.setFormatter(logging.Formatter("[%(levelname)s] %(message)s"))
-    logger.addHandler(handler)
-    return logger
 
 
 def build_parser(version: str) -> argparse.ArgumentParser:
@@ -141,7 +129,7 @@ def main():
     args = parser.parse_args()
 
     level = logging.DEBUG if args.verbose else logging.INFO
-    logger = getlogger("nuki-sesami-bluetest", level)
+    logger = get_logger("nuki-sesami-bluetest", level=level)
     logger.debug("version          : %s", version)
     logger.debug("bluetooth.macaddr: %s", args.addr)
     logger.debug("bluetooth.channel: %i", args.channel)
@@ -156,9 +144,9 @@ def main():
             )
         )
     except KeyboardInterrupt:
-        logger.debug("program terminated; keyboard interrupt")
+        logger.info("program terminated; keyboard interrupt")
     except Exception:
-        logger.exception("something went wrong, exception")
+        logger.exception("unhandled exception; exiting")
         sys.exit(1)
 
 

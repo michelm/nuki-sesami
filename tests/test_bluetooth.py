@@ -156,8 +156,8 @@ def test_bluetooth_activate_keeps_server_open_across_mqtt_retries():
     assert status_cancelled
     assert blueserver.closed
     assert logger.error.call_count == 2
-    logger.error.assert_any_call("mqtt connection failed (attempt %i)", 1)
-    logger.error.assert_any_call("mqtt connection failed (attempt %i)", 2)
+    logger.error.assert_any_call("[mqtt] connection failed (attempt %i)", 1)
+    logger.error.assert_any_call("[mqtt] connection failed (attempt %i)", 2)
 
 
 def test_bluetooth_activate_propagates_non_mqtt_errors_and_closes_server():

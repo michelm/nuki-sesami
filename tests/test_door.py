@@ -109,7 +109,8 @@ def test_pushbutton_pressed_with_closed_loop_is_ignored():
 
     loop.call_soon_threadsafe.assert_not_called()
     strategy.on_pushbutton_pressed.assert_not_called()
-    logger.warning.assert_called_once()
+    logger.info.assert_called_once_with("[gpio] door (open/hold/close) push button %s is pressed", "GPIO2")
+    logger.warning.assert_called_once_with("[gpio] ignoring pushbutton press; event loop not active")
 
 
 def test_run_coroutine_closes_when_loop_closed():
@@ -325,6 +326,7 @@ def test_door_on_lock_state_opens_or_holds_once_per_cycle():
         door.state = DoorState.opened
         door.on_lock_state(NukiLockState.unlatched)
         relays["opendoor"].blink.assert_called_once_with(on_time=1, off_time=1, n=1, background=True)
+        door.logger.info.assert_any_call("[gpio] set opendoor(blink 1[s])")
 
         # Duplicate unlatched event while already opened is ignored
         door.on_lock_state(NukiLockState.unlatched)
@@ -336,6 +338,8 @@ def test_door_on_lock_state_opens_or_holds_once_per_cycle():
         door.on_lock_state(NukiLockState.unlatched)
         relays["openhold"].on.assert_called_once()
         relays["openclose"].off.assert_called_once()
+        door.logger.info.assert_any_call("[gpio] set openhold(1), openclose(0)")
+        door.logger.info.assert_any_call("[state] %s -> %s", "closed", "openhold")
 
     asyncio.run(run_test())
 
@@ -394,6 +398,7 @@ def test_door_on_door_request_transitions():
         assert door.state == DoorState.opened
         relays["openhold"].off.assert_called_once()
         relays["openclose"].on.assert_called_once()
+        door.logger.info.assert_any_call("[gpio] set openhold(0), openclose(1)")
 
 
 def test_timed_lock_unlatched_triggers_only_when_still_unlatching():

@@ -56,6 +56,7 @@ def test_receive_status_respects_maxrecv():
 
     assert reader.read.await_count == 2
     assert logger.info.call_count == 2
+    logger.info.assert_any_call("recv[%s, ch=%i] status(%s)", "AA:BB:CC:DD:EE:FF", 4, '{"status": 1}')
 
 
 @pytest.mark.parametrize("maxrecv", [0, -1])

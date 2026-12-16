@@ -22,7 +22,7 @@ class OpenHoldStrategy(PushbuttonStrategy):
 
     def on_pushbutton_pressed(self, door: ElectricDoor) -> None:
         door.logger.info(
-            "(%s.pushbutton_pressed) state=%s, lock=%s",
+            "[%s.pushbutton_pressed] state=%s, lock=%s",
             type(self).__name__,
             door.state.name,
             door.lock.name,
@@ -40,7 +40,7 @@ class OpenStrategy(PushbuttonStrategy):
 
     def on_pushbutton_pressed(self, door: ElectricDoor) -> None:
         door.logger.info(
-            "(%s.pushbutton_pressed) state=%s, lock=%s",
+            "[%s.pushbutton_pressed] state=%s, lock=%s",
             type(self).__name__,
             door.state.name,
             door.lock.name,
@@ -54,7 +54,7 @@ class ToggleStrategy(PushbuttonStrategy):
 
     def on_pushbutton_pressed(self, door: ElectricDoor) -> None:
         door.logger.info(
-            "(%s.pushbutton_pressed) state=%s, lock=%s",
+            "[%s.pushbutton_pressed] state=%s, lock=%s",
             type(self).__name__,
             door.state.name,
             door.lock.name,

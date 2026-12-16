@@ -880,7 +880,7 @@ def main():
         else:
             services_create(logger, cpath, args)
     except KeyboardInterrupt:
-        logger.info("program terminated")
+        logger.info("program terminated; keyboard interrupt")
     except Exception:
         logger.exception("admin action(%s) failed", args.action)
         sys.exit(1)
