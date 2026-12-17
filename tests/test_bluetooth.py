@@ -32,6 +32,7 @@ def test_bluetooth_mqtt_receiver_updates_agent_state():
         yield SimpleNamespace(topic="sesami/12345678/relay/openclose", payload=b"0")
         yield SimpleNamespace(topic="sesami/12345678/relay/openhold", payload=b"1")
         yield SimpleNamespace(topic="sesami/12345678/relay/opendoor", payload=b"1")
+        yield SimpleNamespace(topic="sesami/12345678/version", payload=b"3.0.0")
 
     client = SimpleNamespace(messages=messages())
     logger = MagicMock()
@@ -46,6 +47,8 @@ def test_bluetooth_mqtt_receiver_updates_agent_state():
     assert agent.relay_openclose is False
     assert agent.relay_openhold is True
     assert agent.relay_opendoor is True
+    assert agent.version == "3.0.0"
+    assert agent.get_status()["version"] == "3.0.0"
     logger.warning.assert_not_called()
 
 
@@ -94,6 +97,8 @@ def test_bluetooth_activate_keeps_server_open_across_mqtt_retries():
             self.closed = True
             return False
 
+    subscribed: list[str] = []
+
     class FakeClient:
         call_count = 0
 
@@ -107,8 +112,8 @@ def test_bluetooth_activate_keeps_server_open_across_mqtt_retries():
         async def __aexit__(self, _exc_type, _exc, _tb):
             return False
 
-        async def subscribe(self, _topic):
-            return None
+        async def subscribe(self, topic):
+            subscribed.append(topic)
 
     blueserver = FakeServer()
     receiver_calls = 0
@@ -155,6 +160,7 @@ def test_bluetooth_activate_keeps_server_open_across_mqtt_retries():
     assert status_starts == 1
     assert status_cancelled
     assert blueserver.closed
+    assert "sesami/12345678/version" in subscribed
     assert logger.error.call_count == 2
     logger.error.assert_any_call("[mqtt] connection failed (attempt %i)", 1)
     logger.error.assert_any_call("[mqtt] connection failed (attempt %i)", 2)

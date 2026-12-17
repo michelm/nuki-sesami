@@ -219,6 +219,15 @@ class SesamiBluetoothAgent:
         return self._nuki_device
 
     @property
+    def version(self) -> str:
+        return self._version
+
+    @version.setter
+    def version(self, value: str) -> None:
+        self._version = value
+        self.publish_status()
+
+    @property
     def nuki_lock(self) -> NukiLockState:
         return self._nuki_lock
 
@@ -297,6 +306,8 @@ def _apply_mqtt_message(agent: SesamiBluetoothAgent, device: str, topic: str, pa
         agent.relay_openhold = bool(int(payload))
     elif topic == f"sesami/{device}/relay/opendoor":
         agent.relay_opendoor = bool(int(payload))
+    elif topic == f"sesami/{device}/version":
+        agent.version = payload
 
 
 async def mqtt_receiver(client: aiomqtt.Client, agent: SesamiBluetoothAgent) -> None:
@@ -345,6 +356,7 @@ async def activate(logger: Logger, config: SesamiConfig, version: str) -> None:
                             await client.subscribe(f"sesami/{device}/relay/openclose")
                             await client.subscribe(f"sesami/{device}/relay/openhold")
                             await client.subscribe(f"sesami/{device}/relay/opendoor")
+                            await client.subscribe(f"sesami/{device}/version")
 
                             await mqtt_receiver(client, agent)
                         finally:
