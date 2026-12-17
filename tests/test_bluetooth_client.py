@@ -48,6 +48,17 @@ def test_send_door_request_writes_jsonrpc_message():
     writer.drain.assert_awaited_once()
 
 
+def test_send_door_request_rejects_none():
+    writer = MagicMock()
+    writer.drain = AsyncMock()
+    logger = MagicMock()
+
+    with pytest.raises(ValueError, match="door_request_state"):
+        asyncio.run(send_door_request(writer, DoorRequestState.none, "AA:BB:CC:DD:EE:FF", 4, logger))
+
+    writer.write.assert_not_called()
+
+
 def test_receive_status_respects_maxrecv():
     reader = MagicMock()
     reader.readline = AsyncMock(side_effect=[b'{"status": 1}\n', b'{"status": 2}\n', b'{"status": 3}\n'])

@@ -19,6 +19,9 @@ from nuki_sesami.util import get_config_path, get_logger, mqtt_payload_decode, m
 
 
 async def mqtt_publish_sesami_request_state(client, agent, state: DoorRequestState) -> None:
+    if state == DoorRequestState.none:
+        err_msg = "door_request_state must be close (1), open (2), or openhold (3)"
+        raise ValueError(err_msg)
     device = agent.nuki_device
     agent.logger.info("[mqtt] publish sesami/%s/request/state=%i", device, state.value)
     await client.publish(f"sesami/{device}/request/state", state.value)
@@ -50,7 +53,12 @@ def _parse_door_request(request: str) -> DoorRequestState | None:
         msg = f"invalid door_request_state: {raw_state!r}"
         raise TypeError(msg)
 
-    return DoorRequestState(raw_state)
+    state = DoorRequestState(raw_state)
+    if state == DoorRequestState.none:
+        msg = "door_request_state 'none' (0) is not allowed"
+        raise ValueError(msg)
+
+    return state
 
 
 class SesamiBluetoothProtocol(asyncio.Protocol):

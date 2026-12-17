@@ -21,6 +21,9 @@ async def send_alive(writer: asyncio.StreamWriter, addr: str, channel: int, logg
 async def send_door_request(
     writer: asyncio.StreamWriter, state: DoorRequestState, addr: str, channel: int, logger: logging.Logger
 ) -> None:
+    if state == DoorRequestState.none:
+        err_msg = "door_request_state must be close (1), open (2), or openhold (3)"
+        raise ValueError(err_msg)
     logger.info("send[%s, ch=%i] door_request(%s:%i)", addr, channel, state.name, state.value)
     msg = json.dumps({"jsonrpc": "2.0", "method": "set", "params": {"door_request_state": state.value}})
     writer.write(str(msg + "\n").encode())

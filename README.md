@@ -294,8 +294,8 @@ Directions below are from the perspective of the `nuki-sesami`, `nuki-sesami-blu
 | Sub | <code>nuki&#8209;sesami</code>,&nbsp;<code>nuki&#8209;sesami&#8209;bluez</code>,&nbsp;<code>nuki&#8209;sesami&#8209;web</code> | `nuki/<DEVID>/doorsensorState` | Door sensor int (`2=door_closed`, `3=door_opened`, …) |
 | Sub | <code>nuki&#8209;sesami</code> | `nuki/<DEVID>/lockAction` | Nuki lock action int (`1=unlock`, `2=lock`, `3=unlatch`, …) |
 | Sub | <code>nuki&#8209;sesami</code> | `nuki/<DEVID>/lockActionEvent` | CSV: `action,trigger,auth_id,code_id,auto_unlock` |
-| Sub | <code>nuki&#8209;sesami</code> | `sesami/<DEVID>/request/state` | `0=none`, `1=close`, `2=open`, `3=openhold` |
-| Pub | <code>nuki&#8209;sesami&#8209;bluez</code>,&nbsp;<code>nuki&#8209;sesami&#8209;web</code> | `sesami/<DEVID>/request/state` | `0=none`, `1=close`, `2=open`, `3=openhold` |
+| Sub | <code>nuki&#8209;sesami</code> | `sesami/<DEVID>/request/state` | `1=close`, `2=open`, `3=openhold` (`0=none` is ignored) |
+| Pub | <code>nuki&#8209;sesami&#8209;bluez</code>,&nbsp;<code>nuki&#8209;sesami&#8209;web</code> | `sesami/<DEVID>/request/state` | `1=close`, `2=open`, `3=openhold` |
 | Pub | <code>nuki&#8209;sesami</code> | `nuki/<DEVID>/lockAction` | Lock action int (`retain=false`) |
 | Pub&nbsp;(retained) | <code>nuki&#8209;sesami</code> | `sesami/<DEVID>/state` | `0=closed`, `1=opened`, `2=openhold` |
 | Pub&nbsp;(retained) | <code>nuki&#8209;sesami</code> | `sesami/<DEVID>/mode` | `0=openclose`, `1=openhold` |
@@ -317,7 +317,6 @@ Directions below are from the perspective of the `nuki-sesami`, `nuki-sesami-blu
   {"jsonrpc": "2.0", "method": "set", "params": {"door_request_state": 2}}
   ```
   Allowed `door_request_state` values:
-  - `0` (`none`): no-op (ignored)
   - `1` (`close`): exit `openhold` mode and close the door
   - `2` (`open`): unlatch the lock and open the door momentarily
   - `3` (`openhold`): unlatch the lock, open the door, and hold it open

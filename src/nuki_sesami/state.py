@@ -51,7 +51,7 @@ class DoorMode(IntEnum):
 
 
 class DoorRequestState(IntEnum):
-    """Requested door state as received from Smartphone.
+    """Requested door state as received from client (e.g. Smartphone or Web UI).
 
     >>> int(DoorRequestState.none) == 0
     True

@@ -5,7 +5,14 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import aiomqtt
 import pytest
 
-from nuki_sesami.bluetooth import SesamiBluetoothAgent, SesamiBluetoothProtocol, activate, build_parser, mqtt_receiver
+from nuki_sesami.bluetooth import (
+    SesamiBluetoothAgent,
+    SesamiBluetoothProtocol,
+    activate,
+    build_parser,
+    mqtt_publish_sesami_request_state,
+    mqtt_receiver,
+)
 from nuki_sesami.config import SesamiConfig
 from nuki_sesami.lock import NukiDoorsensorState, NukiLockState
 from nuki_sesami.state import DoorMode, DoorRequestState, DoorState, PushbuttonLogic
@@ -260,6 +267,7 @@ def test_bluetooth_protocol_ignores_invalid_json_and_non_object_requests():
         '{"method": "set"}',
         '{"method": "set", "params": null}',
         '{"method": "set", "params": ["door_request_state"]}',
+        '{"method": "set", "params": {"door_request_state": 0}}',
         '{"method": "set", "params": {"door_request_state": 99}}',
         '{"method": "set", "params": {"door_request_state": "open"}}',
         '{"method": "set", "params": {"door_request_state": true}}',
@@ -474,3 +482,15 @@ def test_bluetooth_agent_deactivate_cancels_background_tasks_and_closes_protocol
     assert cancelled == {"status": True, "extra": True}
     assert not agent._background_tasks
     transport.close.assert_called_once()
+
+
+def test_bluetooth_mqtt_publish_rejects_none_request():
+    logger = MagicMock()
+    agent = SesamiBluetoothAgent(logger, _make_config(), "3.0.0")
+    client = MagicMock()
+    client.publish = AsyncMock()
+
+    with pytest.raises(ValueError, match="door_request_state"):
+        asyncio.run(mqtt_publish_sesami_request_state(client, agent, DoorRequestState.none))
+
+    client.publish.assert_not_called()
