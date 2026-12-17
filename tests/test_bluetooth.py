@@ -320,8 +320,40 @@ def test_bluetooth_protocol_closes_connection_when_buffer_limit_exceeded():
 
     protocol.data_received(chunk)
     transport.close.assert_called_once()
-    assert protocol._buffer == ""
+    assert protocol._buffer == bytearray()
     logger.warning.assert_called_once()
+
+
+def test_bluetooth_protocol_handles_split_multibyte_utf8_and_invalid_utf8_lines():
+    logger = MagicMock()
+    agent = SesamiBluetoothAgent(logger, _make_config(), "3.0.0")
+    protocol = SesamiBluetoothProtocol(agent)
+
+    async def run_test():
+        mqtt_client = MagicMock()
+        mqtt_client.publish = AsyncMock()
+        with patch("nuki_sesami.bluetooth.bluetooth_publish_sesami_status", new=AsyncMock()):
+            agent.activate(mqtt_client)
+            # Split multi-byte UTF-8 sequence (é = 0xc3 0xa9) across two chunks
+            payload = (
+                '{"jsonrpc": "2.0", "method": "set", "note": "café", "params": {"door_request_state": 2}}\n'.encode()
+            )
+            split_at = payload.index(b"\xc3") + 1
+            protocol.data_received(payload[:split_at])
+            protocol.data_received(payload[split_at:])
+            # Invalid UTF-8 line followed by a valid request
+            protocol.data_received(b"\xff\xfe\n")
+            protocol.data_received(b'{"jsonrpc": "2.0", "method": "set", "params": {"door_request_state": 1}}\n')
+            await asyncio.sleep(0)
+            agent.deactivate()
+
+        assert mqtt_client.publish.await_count == 2
+        mqtt_client.publish.assert_any_await("sesami/12345678/request/state", DoorRequestState.open.value)
+        mqtt_client.publish.assert_any_await("sesami/12345678/request/state", DoorRequestState.close.value)
+
+    asyncio.run(run_test())
+
+    logger.error.assert_called_once_with("[bluez] failed to decode data: %r", b"\xff\xfe")
 
 
 def test_bluetooth_agent_run_coroutine_logs_unhandled_exception():

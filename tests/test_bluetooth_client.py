@@ -50,12 +50,12 @@ def test_send_door_request_writes_jsonrpc_message():
 
 def test_receive_status_respects_maxrecv():
     reader = MagicMock()
-    reader.read = AsyncMock(side_effect=[b'{"status": 1}\n', b'{"status": 2}\n', b'{"status": 3}\n'])
+    reader.readline = AsyncMock(side_effect=[b'{"status": 1}\n', b'{"status": 2}\n', b'{"status": 3}\n'])
     logger = MagicMock()
 
     asyncio.run(receive_status(reader, logger, "AA:BB:CC:DD:EE:FF", 4, maxrecv=2))
 
-    assert reader.read.await_count == 2
+    assert reader.readline.await_count == 2
     assert logger.info.call_count == 2
     logger.info.assert_any_call("recv[%s, ch=%i] status(%s)", "AA:BB:CC:DD:EE:FF", 4, '{"status": 1}')
 
@@ -63,13 +63,34 @@ def test_receive_status_respects_maxrecv():
 @pytest.mark.parametrize("maxrecv", [0, -1])
 def test_receive_status_stops_on_eof_with_non_positive_maxrecv(maxrecv):
     reader = MagicMock()
-    reader.read = AsyncMock(side_effect=[b'{"status": 1}\n', b'{"status": 2}\n', b""])
+    reader.readline = AsyncMock(side_effect=[b'{"status": 1}\n', b'{"status": 2}\n', b""])
     logger = MagicMock()
 
     asyncio.run(receive_status(reader, logger, "AA:BB:CC:DD:EE:FF", 4, maxrecv=maxrecv))
 
-    assert reader.read.await_count == 3
+    assert reader.readline.await_count == 3
     assert logger.info.call_count == 2
+
+
+def test_receive_status_frames_chunked_and_coalesced_lines_with_stream_reader():
+    async def run_test():
+        reader = asyncio.StreamReader()
+        msg1 = '{"status": "café"}\n'.encode()
+        split_at = msg1.index(b"\xc3") + 1
+        # Feed split multi-byte UTF-8, invalid UTF-8 line, and two coalesced lines
+        reader.feed_data(msg1[:split_at])
+        reader.feed_data(msg1[split_at:] + b"\xff\xfe\n" + b'{"status": 2}\n{"status": 3}\n')
+        reader.feed_eof()
+
+        logger = MagicMock()
+        await receive_status(reader, logger, "AA:BB:CC:DD:EE:FF", 4, maxrecv=2)
+
+        assert logger.info.call_count == 2
+        logger.info.assert_any_call("recv[%s, ch=%i] status(%s)", "AA:BB:CC:DD:EE:FF", 4, '{"status": "café"}')
+        logger.info.assert_any_call("recv[%s, ch=%i] status(%s)", "AA:BB:CC:DD:EE:FF", 4, '{"status": 2}')
+        logger.warning.assert_called_once()
+
+    asyncio.run(run_test())
 
 
 def test_send_requests_sleeps_after_close():
@@ -97,11 +118,11 @@ def test_sesami_bluetooth_client_sends_request_and_cleans_up():
     logger = MagicMock()
     reader = MagicMock()
 
-    async def fake_read(_size):
+    async def fake_readline():
         await asyncio.sleep(0)
         return b'{"status": 1}\n'
 
-    reader.read = AsyncMock(side_effect=fake_read)
+    reader.readline = AsyncMock(side_effect=fake_readline)
     writer = MagicMock()
     writer.drain = AsyncMock()
     writer.wait_closed = AsyncMock()
@@ -144,7 +165,7 @@ def test_sesami_bluetooth_client_sends_request_and_cleans_up():
 def test_sesami_bluetooth_client_maxrecv_zero_receives_until_eof():
     logger = MagicMock()
     reader = MagicMock()
-    reader.read = AsyncMock(side_effect=[b'{"status": 1}\n', b'{"status": 2}\n', b""])
+    reader.readline = AsyncMock(side_effect=[b'{"status": 1}\n', b'{"status": 2}\n', b""])
     writer = MagicMock()
     writer.drain = AsyncMock()
     writer.wait_closed = AsyncMock()
@@ -167,7 +188,7 @@ def test_sesami_bluetooth_client_maxrecv_zero_receives_until_eof():
     assert json.loads(writer.write.call_args.args[0].decode())["params"]["door_request_state"] == (
         DoorRequestState.close.value
     )
-    assert reader.read.await_count == 3
+    assert reader.readline.await_count == 3
     writer.close.assert_called_once()
     writer.wait_closed.assert_awaited_once()
 

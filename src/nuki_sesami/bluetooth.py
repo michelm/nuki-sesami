@@ -61,7 +61,7 @@ class SesamiBluetoothProtocol(asyncio.Protocol):
     def __init__(self, agent: SesamiBluetoothAgent):
         self._agent = agent
         self._transport: asyncio.Transport | None = None
-        self._buffer = ""
+        self._buffer = bytearray()
 
     def connection_made(self, transport: asyncio.BaseTransport) -> None:
         self._transport = transport  # type: ignore
@@ -80,20 +80,20 @@ class SesamiBluetoothProtocol(asyncio.Protocol):
                 "[bluez] buffer limit exceeded (%i bytes); closing connection",
                 len(self._buffer) + len(data),
             )
-            self._buffer = ""
-            if self._transport is not None and not self._transport.is_closing():
-                self._transport.close()
+            self._buffer.clear()
+            self.close()
             return
 
-        try:
-            self._buffer += data.decode()
-        except UnicodeDecodeError:
-            self._agent.logger.error("[bluez] failed to decode data: %r", data)
-            return
+        self._buffer.extend(data)
 
-        while "\n" in self._buffer:
-            line, self._buffer = self._buffer.split("\n", 1)
-            line = line.strip()
+        while (newline_idx := self._buffer.find(b"\n")) != -1:
+            raw_line = bytes(self._buffer[:newline_idx])
+            del self._buffer[: newline_idx + 1]
+            try:
+                line = raw_line.decode("utf-8").strip()
+            except UnicodeDecodeError:
+                self._agent.logger.error("[bluez] failed to decode data: %r", raw_line)
+                continue
             if line:
                 self._agent.logger.debug("[bluez] data received: %r", line)
                 self.process_request(line)

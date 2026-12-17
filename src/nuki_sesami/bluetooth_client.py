@@ -48,10 +48,17 @@ async def receive_status(
 ) -> None:
     c = 0
     while (maxrecv <= 0) or (c < maxrecv):
-        data = await reader.read(1024)
+        data = await reader.readline()
         if not data:
             break
-        logger.info("recv[%s, ch=%i] status(%s)", addr, channel, data.decode().rstrip())
+        try:
+            line = data.decode("utf-8").rstrip()
+        except UnicodeDecodeError:
+            logger.warning("recv[%s, ch=%i] undecodable status: %r", addr, channel, data)
+            continue
+        if not line:
+            continue
+        logger.info("recv[%s, ch=%i] status(%s)", addr, channel, line)
         c += 1
 
 
