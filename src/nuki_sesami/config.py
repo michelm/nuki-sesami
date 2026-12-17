@@ -2,18 +2,30 @@ from __future__ import annotations
 
 import json
 import os
+import re
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from nuki_sesami.state import PushbuttonLogic
+
+NUKI_DEVICE_RE = re.compile(r"^[0-9A-Fa-f]+$")
+MAC_ADDR_RE = re.compile(r"^[0-9A-Fa-f]{2}(?::[0-9A-Fa-f]{2}){5}$")
 
 
 class NukiConfig(BaseModel):
     device: str
 
+    @field_validator("device")
+    @classmethod
+    def validate_device(cls, v: str) -> str:
+        if not NUKI_DEVICE_RE.fullmatch(v):
+            err_msg = f"Invalid Nuki device ID (expected hexadecimal string): {v!r}"
+            raise ValueError(err_msg)
+        return v
+
 
 class MqttConfig(BaseModel):
-    host: str
+    host: str = Field(min_length=1)
     port: int = Field(ge=1, le=65535)
     username: str | None = None
     password: str | None = None
@@ -24,6 +36,14 @@ class BluetoothConfig(BaseModel):
     channel: int = Field(ge=1, le=30)
     backlog: int = Field(default=10, ge=1)
 
+    @field_validator("macaddr")
+    @classmethod
+    def validate_macaddr(cls, v: str) -> str:
+        if not MAC_ADDR_RE.fullmatch(v):
+            err_msg = f"Invalid Bluetooth MAC address (expected XX:XX:XX:XX:XX:XX): {v!r}"
+            raise ValueError(err_msg)
+        return v
+
 
 class GpioConfig(BaseModel):
     pushbutton: int = Field(ge=0)
@@ -33,9 +53,22 @@ class GpioConfig(BaseModel):
 
     model_config = ConfigDict(populate_by_name=True)
 
+    @model_validator(mode="after")
+    def validate_unique_pins(self) -> GpioConfig:
+        pins = {
+            "pushbutton": self.pushbutton,
+            "opendoor": self.opendoor,
+            "openhold-mode": self.openhold_mode,
+            "openclose-mode": self.openclose_mode,
+        }
+        if len(set(pins.values())) != len(pins):
+            err_msg = f"Duplicate GPIO pin assignments: {pins}"
+            raise ValueError(err_msg)
+        return self
+
 
 class WebConfig(BaseModel):
-    host: str = "127.0.0.1"
+    host: str = Field(default="127.0.0.1", min_length=1)
     port: int = Field(default=8080, ge=1, le=65535)
 
 
@@ -154,7 +187,7 @@ def get_config(prefix: str) -> SesamiConfig:
         config_dict = json.load(f)
 
     fname = os.path.join(prefix, "auth.json")
-    if os.path.exists(fname):
+    if os.path.exists(fname) and isinstance(config_dict, dict) and isinstance(config_dict.get("mqtt"), dict):
         with open(fname) as f:
             auth_dict = json.load(f)
         config_dict["mqtt"]["username"] = auth_dict.get("username")

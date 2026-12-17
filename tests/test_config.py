@@ -1,9 +1,10 @@
 import copy
+import json
 
 import pytest
 from pydantic import ValidationError
 
-from nuki_sesami.config import SesamiConfig
+from nuki_sesami.config import SesamiConfig, get_config
 from nuki_sesami.state import PushbuttonLogic
 
 
@@ -99,3 +100,53 @@ def test_sesami_config_rejects_out_of_range_values(path, value):
 
     with pytest.raises(ValidationError):
         SesamiConfig.model_validate(config)
+
+
+@pytest.mark.parametrize(
+    "bad_device",
+    ["", "   ", "3807B7EC/extra", "3807+7EC", "#", "not-hex!", " 3807B7EC"],
+)
+def test_sesami_config_rejects_invalid_nuki_device(bad_device):
+    config = copy.deepcopy(_base_config())
+    config["nuki"]["device"] = bad_device
+
+    with pytest.raises(ValidationError, match="Nuki device ID"):
+        SesamiConfig.model_validate(config)
+
+
+@pytest.mark.parametrize(
+    "bad_mac",
+    ["", "11:22:33:44:55", "11:22:33:44:55:66:77", "11-22-33-44-55-66", "GG:22:33:44:55:66", "not-a-mac"],
+)
+def test_sesami_config_rejects_invalid_bluetooth_macaddr(bad_mac):
+    config = copy.deepcopy(_base_config())
+    config["bluetooth"]["macaddr"] = bad_mac
+
+    with pytest.raises(ValidationError, match="Bluetooth MAC address"):
+        SesamiConfig.model_validate(config)
+
+
+def test_sesami_config_rejects_duplicate_gpio_pins():
+    config = copy.deepcopy(_base_config())
+    config["gpio"]["opendoor"] = config["gpio"]["pushbutton"]
+
+    with pytest.raises(ValidationError, match="Duplicate GPIO pin assignments"):
+        SesamiConfig.model_validate(config)
+
+
+def test_sesami_config_rejects_empty_hosts():
+    for section in ("mqtt", "web"):
+        config = copy.deepcopy(_base_config())
+        config.setdefault(section, {})["host"] = ""
+        with pytest.raises(ValidationError):
+            SesamiConfig.model_validate(config)
+
+
+def test_get_config_missing_mqtt_section_with_auth_file_raises_validation_error(tmp_path):
+    config = copy.deepcopy(_base_config())
+    del config["mqtt"]
+    (tmp_path / "config.json").write_text(json.dumps(config))
+    (tmp_path / "auth.json").write_text(json.dumps({"username": "u", "password": "p"}))
+
+    with pytest.raises(ValidationError):
+        get_config(str(tmp_path))
