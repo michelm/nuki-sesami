@@ -244,6 +244,12 @@ class ElectricDoor:
         if self._door_closed_task is not None and not self._door_closed_task.done():
             self._door_closed_task.cancel()
         self._door_closed_task = None
+        for task in list(self._background_tasks):
+            if not task.done():
+                task.cancel()
+        self._pushbutton.when_pressed = None
+        for device in (self._pushbutton, self._opendoor, self._openhold_mode, self._openclose_mode):
+            device.close()
 
     @property
     def logger(self) -> Logger:

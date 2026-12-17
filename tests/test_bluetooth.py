@@ -374,3 +374,71 @@ def test_bluetooth_build_parser(capsys):
         parser.parse_args(["--version"])
     assert exc_info.value.code == 0
     assert capsys.readouterr().out.strip() == "3.0.0"
+
+
+def test_bluetooth_activate_closes_socket_on_bind_error():
+    logger = MagicMock()
+
+    with patch("nuki_sesami.bluetooth.socket") as mock_socket:
+        mock_socket.socket.return_value.bind.side_effect = OSError("address in use")
+        with pytest.raises(OSError, match="address in use"):
+            asyncio.run(activate(logger, _make_config(), "3.0.0"))
+
+    mock_socket.socket.return_value.close.assert_called_once()
+
+
+def test_bluetooth_activate_closes_socket_on_create_server_error():
+    logger = MagicMock()
+
+    async def run_test():
+        loop = asyncio.get_running_loop()
+        with (
+            patch("nuki_sesami.bluetooth.socket") as mock_socket,
+            patch.object(loop, "create_server", new=AsyncMock(side_effect=OSError("listen failed"))),
+        ):
+            with pytest.raises(OSError, match="listen failed"):
+                await activate(logger, _make_config(), "3.0.0")
+            mock_socket.socket.return_value.close.assert_called_once()
+
+    asyncio.run(run_test())
+
+
+def test_bluetooth_agent_deactivate_cancels_background_tasks_and_closes_protocols():
+    logger = MagicMock()
+    agent = SesamiBluetoothAgent(logger, _make_config(), "3.0.0")
+    protocol = SesamiBluetoothProtocol(agent)
+    transport = MagicMock()
+    transport.is_closing.return_value = False
+    transport.get_extra_info.return_value = ("AA:BB:CC:DD:EE:FF", 4)
+    protocol.connection_made(transport)
+
+    cancelled = {"status": False, "extra": False}
+
+    async def fake_status(_agent):
+        try:
+            await asyncio.sleep(10)
+        except asyncio.CancelledError:
+            cancelled["status"] = True
+            raise
+
+    async def extra_task():
+        try:
+            await asyncio.sleep(10)
+        except asyncio.CancelledError:
+            cancelled["extra"] = True
+            raise
+
+    async def run_test():
+        with patch("nuki_sesami.bluetooth.bluetooth_publish_sesami_status", side_effect=fake_status):
+            agent.activate(MagicMock())
+            agent.run_coroutine(extra_task())
+            await asyncio.sleep(0)
+            agent.deactivate()
+            await asyncio.sleep(0)
+            await asyncio.sleep(0)
+
+    asyncio.run(run_test())
+
+    assert cancelled == {"status": True, "extra": True}
+    assert not agent._background_tasks
+    transport.close.assert_called_once()

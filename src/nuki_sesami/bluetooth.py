@@ -116,6 +116,10 @@ class SesamiBluetoothProtocol(asyncio.Protocol):
 
         self._agent.run_coroutine(mqtt_publish_sesami_request_state(mqtt_client, self._agent, state))
 
+    def close(self) -> None:
+        if self._transport is not None and not self._transport.is_closing():
+            self._transport.close()
+
     def send_status(self) -> None:
         if not self._transport or self._transport.is_closing():
             return
@@ -202,6 +206,11 @@ class SesamiBluetoothAgent:
         if self._status_task is not None and not self._status_task.done():
             self._status_task.cancel()
         self._status_task = None
+        for task in list(self._background_tasks):
+            if not task.done():
+                task.cancel()
+        for protocol in list(self._protocols):
+            protocol.close()
 
     @property
     def logger(self) -> Logger:
@@ -331,10 +340,14 @@ async def activate(logger: Logger, config: SesamiConfig, version: str) -> None:
     agent = SesamiBluetoothAgent(logger, config, version)
     loop = asyncio.get_running_loop()
     sock = socket.socket(socket.AF_BLUETOOTH, socket.SOCK_STREAM, socket.BTPROTO_RFCOMM)
-    sock.bind((config.bluetooth_macaddr, config.bluetooth_channel))
-    blueserver = await loop.create_server(
-        lambda: SesamiBluetoothProtocol(agent), sock=sock, backlog=config.bluetooth_backlog
-    )
+    try:
+        sock.bind((config.bluetooth_macaddr, config.bluetooth_channel))
+        blueserver = await loop.create_server(
+            lambda: SesamiBluetoothProtocol(agent), sock=sock, backlog=config.bluetooth_backlog
+        )
+    except BaseException:
+        sock.close()
+        raise
 
     try:
         async with blueserver:

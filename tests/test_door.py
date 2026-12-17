@@ -556,3 +556,43 @@ def test_door_activate_reconnect_preserves_relays_and_reuses_timer_task():
         assert timer_cancelled
 
     asyncio.run(run_test())
+
+
+def test_door_deactivate_cancels_all_background_tasks_and_closes_gpio():
+    cancelled = {"timer": False, "extra": False}
+
+    async def fake_timer(_door, _open_time, _close_time):
+        try:
+            await asyncio.sleep(10)
+        except asyncio.CancelledError:
+            cancelled["timer"] = True
+            raise
+
+    async def extra_task():
+        try:
+            await asyncio.sleep(10)
+        except asyncio.CancelledError:
+            cancelled["extra"] = True
+            raise
+
+    async def run_test():
+        door, relays = _make_door(asyncio.get_running_loop())
+        mqtt_client = MagicMock()
+        mqtt_client.publish = AsyncMock()
+        with patch("nuki_sesami.door.timed_door_closed", side_effect=fake_timer):
+            door.activate(mqtt_client)
+            door.run_coroutine(extra_task())
+            await asyncio.sleep(0)
+            door.deactivate()
+            await asyncio.sleep(0)
+            await asyncio.sleep(0)
+
+        assert cancelled == {"timer": True, "extra": True}
+        assert not door._background_tasks
+        assert door._pushbutton.when_pressed is None
+        door._pushbutton.close.assert_called_once()
+        relays["opendoor"].close.assert_called_once()
+        relays["openhold"].close.assert_called_once()
+        relays["openclose"].close.assert_called_once()
+
+    asyncio.run(run_test())
