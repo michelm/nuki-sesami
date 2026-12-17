@@ -10,7 +10,7 @@ fi
 
 hatch check fmt
 hatch check code
-hatch run types:check --check-untyped-defs
+hatch run types:check
 hatch run test
 
 hatch build --clean

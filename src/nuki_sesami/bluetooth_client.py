@@ -3,6 +3,7 @@ import asyncio
 import importlib.metadata
 import json
 import logging
+import os
 import socket
 import sys
 
@@ -118,19 +119,27 @@ def build_parser(version: str) -> argparse.ArgumentParser:
     parser.add_argument(
         "-m", "--maxrecv", help="maximum number of status messages to receive (<= 0 == infinite)", type=int, default=0
     )
+    parser.add_argument(
+        "--log-dir",
+        help="optional directory for rotating log files (omit for stdout only)",
+        type=str,
+        default=None,
+    )
     parser.add_argument("-V", "--verbose", help="be verbose", action="store_true")
     parser.add_argument("-v", "--version", help="print version and exit", action="version", version=version)
     return parser
 
 
-def main():
+def main() -> None:
     version = importlib.metadata.version("nuki-sesami")
     parser = build_parser(version)
     args = parser.parse_args()
 
+    logpath = os.path.expanduser(args.log_dir) if args.log_dir else None
     level = logging.DEBUG if args.verbose else logging.INFO
-    logger = get_logger("nuki-sesami-bluetest", level=level)
+    logger = get_logger("nuki-sesami-bluetest", logpath, level=level)
     logger.debug("version          : %s", version)
+    logger.debug("log-dir          : %s", logpath or "stdout")
     logger.debug("bluetooth.macaddr: %s", args.addr)
     logger.debug("bluetooth.channel: %i", args.channel)
     logger.debug("door_request     : %i", args.door_request)

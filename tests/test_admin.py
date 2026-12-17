@@ -16,6 +16,7 @@ from nuki_sesami.admin import (
     detect_bluetooth_macaddr,
     env_file_create,
     load_env_file,
+    main,
     parse_env_file,
     services_create,
     services_remove,
@@ -284,7 +285,16 @@ def test_systemd_service_create_web_has_no_supplementary_groups():
     assert "PrivateTmp=true\n" in captured["content"]
 
 
-def test_systemd_service_create_install_error_exits():
+def test_systemd_service_create_missing_binary_raises():
+    logger = MagicMock(spec=logging.Logger)
+    with (
+        patch("shutil.which", return_value=None),
+        pytest.raises(FileNotFoundError, match="nuki-sesami"),
+    ):
+        systemd_service_create(logger, "/etc/nuki-sesami", "nuki-sesami", dryrun=False)
+
+
+def test_systemd_service_create_install_error_raises():
     logger = logging.getLogger("test-admin")
     captured: dict[str, str] = {}
     err = subprocess.CalledProcessError(returncode=1, cmd=["install"], stderr=b"permission denied")
@@ -296,11 +306,10 @@ def test_systemd_service_create_install_error_exits():
     with (
         patch("shutil.which", return_value="/usr/local/bin/nuki-sesami"),
         patch("nuki_sesami.admin.run", side_effect=fake_run),
-        pytest.raises(SystemExit) as exc_info,
+        pytest.raises(subprocess.CalledProcessError),
     ):
         systemd_service_create(logger, "/etc/nuki-sesami", "nuki-sesami", dryrun=False)
 
-    assert exc_info.value.code == 1
     assert not os.path.exists(captured["tmp_path"])
 
 
@@ -399,12 +408,20 @@ def test_services_create_uses_password_env_var(tmp_path):
     with (
         patch.dict(os.environ, {"NUKI_SESAMI_PASSWORD": "env-secret"}, clear=False),
         patch("nuki_sesami.admin.systemd_service_create") as mock_service_create,
+        patch("nuki_sesami.admin.run") as mock_run,
     ):
         services_create(logger, str(tmp_path), args)
 
     auth_file = tmp_path / "auth.json"
     assert json.loads(auth_file.read_text()) == {"username": "sesami", "password": "env-secret"}
     assert mock_service_create.call_count == 2
+    systemctl = ["systemctl"] if os.geteuid() == 0 else ["sudo", "systemctl"]
+    daemon_reloads = [c for c in mock_run.call_args_list if c.args[0] == [*systemctl, "daemon-reload"]]
+    assert len(daemon_reloads) == 1
+    mock_run.assert_any_call([*systemctl, "enable", "nuki-sesami"], logger, check=True, dryrun=False)
+    mock_run.assert_any_call([*systemctl, "restart", "nuki-sesami"], logger, check=True, dryrun=False)
+    mock_run.assert_any_call([*systemctl, "enable", "nuki-sesami-bluez"], logger, check=True, dryrun=False)
+    mock_run.assert_any_call([*systemctl, "restart", "nuki-sesami-bluez"], logger, check=True, dryrun=False)
 
 
 def test_services_create_requires_device_env_var(tmp_path):
@@ -510,6 +527,7 @@ def test_services_create_with_web(tmp_path):
             clear=False,
         ),
         patch("nuki_sesami.admin.systemd_service_create") as mock_service_create,
+        patch("nuki_sesami.admin.run") as mock_run,
     ):
         services_create(logger, str(tmp_path), args)
 
@@ -520,8 +538,13 @@ def test_services_create_with_web(tmp_path):
     assert loaded.verify("admin", "web-env-secret") is True
     assert mock_service_create.call_count == 3
     mock_service_create.assert_any_call(
-        logger, str(tmp_path), "nuki-sesami-web", False, service_user=None, service_group=None
+        logger, str(tmp_path), "nuki-sesami-web", False, service_user=None, service_group=None, activate=False
     )
+    systemctl = ["systemctl"] if os.geteuid() == 0 else ["sudo", "systemctl"]
+    daemon_reloads = [c for c in mock_run.call_args_list if c.args[0] == [*systemctl, "daemon-reload"]]
+    assert len(daemon_reloads) == 1
+    mock_run.assert_any_call([*systemctl, "enable", "nuki-sesami-web"], logger, check=True, dryrun=False)
+    mock_run.assert_any_call([*systemctl, "restart", "nuki-sesami-web"], logger, check=True, dryrun=False)
 
 
 def test_services_create_dryrun_writes_nothing_and_redacts_secrets(tmp_path):
@@ -561,6 +584,7 @@ def test_services_create_dryrun_writes_nothing_and_redacts_secrets(tmp_path):
     assert "super-secret-web" not in logged
     assert '"password": "***"' in logged
     assert '"hash": "***"' in logged
+    assert logged.count("daemon-reload") == 1
 
 
 def test_services_create_no_systemd_writes_only_config_files(tmp_path):
@@ -820,3 +844,20 @@ def test_detect_bluetooth_macaddr():
         patch("subprocess.run", return_value=failed),
     ):
         assert detect_bluetooth_macaddr() is None
+
+
+def test_main_uses_admin_logger_name(tmp_path):
+    log_dir = tmp_path / "logs"
+    with (
+        patch("sys.argv", ["nuki-sesami-admin", "status", "--no-env-file", "--dryrun", "--log-dir", str(log_dir)]),
+        patch("nuki_sesami.admin.services_status") as mock_status,
+    ):
+        main()
+
+    mock_status.assert_called_once()
+    logger = mock_status.call_args.args[0]
+    assert logger.name == "nuki-sesami-admin"
+    assert (log_dir / "nuki-sesami-admin.log").exists()
+    for handler in list(logger.handlers):
+        logger.removeHandler(handler)
+        handler.close()

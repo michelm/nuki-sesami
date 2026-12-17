@@ -67,7 +67,7 @@ async def activate(logger: Logger, config: SesamiConfig, version: str) -> None:
         door.deactivate()
 
 
-def main():
+def main() -> None:
     parser = argparse.ArgumentParser(
         prog="nuki-sesami",
         description="Open and close an electric door equipped with a Nuki 3.0 pro smart lock",

@@ -464,11 +464,12 @@ def systemd_service_create(
     *,
     service_user: str | None = None,
     service_group: str | None = None,
+    activate: bool = True,
 ) -> None:
-    """Create and start a systemd service for nuki-sesami.
+    """Create and optionally activate a systemd service for nuki-sesami.
 
-    Creates the systemd service file, reloads the systemd daemon and
-    starts the service.
+    Creates the systemd service file, and when `activate` is True reloads the
+    systemd daemon, enables, and restarts the service.
 
     Arguments:
     * logger: Logger, the logger
@@ -477,11 +478,13 @@ def systemd_service_create(
     * dryrun: bool, if True, the service is not created
     * service_user: Linux user to run the systemd service as (defaults to current user)
     * service_group: Linux group to run the systemd service as (defaults to current primary group)
+    * activate: bool, if True, run daemon-reload, enable, and restart for this service
     """
     prog = shutil.which(name)
     if not prog:
-        logger.error("failed to detect '%s' binary", name)
-        sys.exit(1)
+        err_msg = f"failed to detect '{name}' binary"
+        logger.error(err_msg)
+        raise FileNotFoundError(err_msg)
 
     default_user, default_group = _default_service_user_group()
     user = service_user or default_user
@@ -517,12 +520,13 @@ def systemd_service_create(
             logger.info("wrote '%s' (mode 0644)", dst)
             logger.debug("content of '%s':\n%s", dst, content.rstrip())
 
-        run([*systemctl, "daemon-reload"], logger, check=True, dryrun=dryrun)
-        run([*systemctl, "enable", name], logger, check=True, dryrun=dryrun)
-        run([*systemctl, "restart", name], logger, check=True, dryrun=dryrun)
+        if activate:
+            run([*systemctl, "daemon-reload"], logger, check=True, dryrun=dryrun)
+            run([*systemctl, "enable", name], logger, check=True, dryrun=dryrun)
+            run([*systemctl, "restart", name], logger, check=True, dryrun=dryrun)
     except subprocess.CalledProcessError:
         logger.error("failed to install '%s' systemd service", name)
-        sys.exit(1)
+        raise
 
 
 def services_create(logger: Logger, cpath: str, args: argparse.Namespace) -> None:
@@ -564,16 +568,26 @@ def services_create(logger: Logger, cpath: str, args: argparse.Namespace) -> Non
         logger.info("skipping systemd service installation (--no-systemd)")
         return
 
-    systemd_service_create(
-        logger, cpath, "nuki-sesami", args.dryrun, service_user=service_user, service_group=service_group
-    )
-    systemd_service_create(
-        logger, cpath, "nuki-sesami-bluez", args.dryrun, service_user=service_user, service_group=service_group
-    )
+    units = ["nuki-sesami", "nuki-sesami-bluez"]
     if web_enabled:
+        units.append("nuki-sesami-web")
+
+    for unit in units:
         systemd_service_create(
-            logger, cpath, "nuki-sesami-web", args.dryrun, service_user=service_user, service_group=service_group
+            logger,
+            cpath,
+            unit,
+            args.dryrun,
+            service_user=service_user,
+            service_group=service_group,
+            activate=False,
         )
+
+    systemctl = ["systemctl"] if os.geteuid() == 0 else ["sudo", "systemctl"]
+    run([*systemctl, "daemon-reload"], logger, check=True, dryrun=args.dryrun)
+    for unit in units:
+        run([*systemctl, "enable", unit], logger, check=True, dryrun=args.dryrun)
+        run([*systemctl, "restart", unit], logger, check=True, dryrun=args.dryrun)
 
 
 def systemd_service_remove(logger: Logger, systemctl: list[str], name: str, dryrun: bool) -> None:
@@ -652,7 +666,7 @@ def build_parser(version: str) -> argparse.ArgumentParser:
     )
     parser.add_argument(
         "--log-dir",
-        help="optional directory for rotating setup log file (omit for stdout only)",
+        help="optional directory for rotating admin log file (omit for stdout only)",
         type=str,
         default=None,
     )
@@ -853,7 +867,7 @@ def _log_action_args(logger: Logger, version: str, cpath: str, args: argparse.Na
             logger.debug("web.password      : %s", "set" if os.environ.get(WEB_AUTH_ENV) else "unset")
 
 
-def main():
+def main() -> None:
     version = importlib.metadata.version("nuki-sesami")
     raw_argv = sys.argv[1:]
     loaded_env_file: str | None = None
@@ -874,7 +888,7 @@ def main():
     cpath = os.path.expanduser(args.cpath) if args.cpath else get_config_path()
     logpath = os.path.expanduser(args.log_dir) if args.log_dir else None
 
-    logger = get_logger("nuki-sesami-setup", logpath, level=logging.DEBUG if args.verbose else logging.INFO)
+    logger = get_logger("nuki-sesami-admin", logpath, level=logging.DEBUG if args.verbose else logging.INFO)
     if loaded_env_file:
         logger.info("loaded environment from '%s'", loaded_env_file)
         if loose_env_perms:

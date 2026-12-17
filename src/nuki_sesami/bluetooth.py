@@ -355,7 +355,7 @@ async def activate(logger: Logger, config: SesamiConfig, version: str) -> None:
         agent.deactivate()
 
 
-def main():
+def main() -> None:
     parser = argparse.ArgumentParser(
         prog="nuki-sesami-bluez",
         description="Receives door commands from smartphones via bluetooth and forwards these to nuki-sesami",

@@ -1,31 +1,16 @@
 import logging
 import os
 import subprocess
-import sys
 from unittest.mock import MagicMock, patch
 
 import pytest
 
 from nuki_sesami.util import (
     get_config_path,
-    get_log_dir,
     get_logger,
-    is_running_under_systemd,
-    is_virtual_env,
     mqtt_payload_decode,
     run,
 )
-
-
-def test_is_virtual_env():
-    assert is_virtual_env() == (sys.prefix != sys.base_prefix)
-
-
-def test_is_running_under_systemd():
-    with patch.dict(os.environ, {}, clear=True):
-        assert is_running_under_systemd() is False
-    with patch.dict(os.environ, {"INVOCATION_ID": "abc123"}, clear=True):
-        assert is_running_under_systemd() is True
 
 
 def test_get_config_path_decoupled_from_venv():
@@ -40,20 +25,6 @@ def test_get_config_path_decoupled_from_venv():
 
     with patch("os.geteuid", return_value=1000), patch.dict(os.environ, {}, clear=True):
         assert get_config_path() == os.path.join(os.path.expanduser("~"), ".config", "nuki-sesami")
-
-
-def test_get_log_dir():
-    with patch("os.geteuid", return_value=0):
-        assert get_log_dir() == "/var/log/nuki-sesami"
-
-    with (
-        patch("os.geteuid", return_value=1000),
-        patch.dict(os.environ, {"XDG_STATE_HOME": "/tmp/xdg-state"}, clear=False),
-    ):
-        assert get_log_dir() == "/tmp/xdg-state/nuki-sesami"
-
-    with patch("os.geteuid", return_value=1000), patch.dict(os.environ, {}, clear=True):
-        assert get_log_dir() == os.path.join(os.path.expanduser("~"), ".local", "state", "nuki-sesami")
 
 
 def test_run_dryrun():

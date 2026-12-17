@@ -9,16 +9,6 @@ from logging import Logger
 from logging.handlers import RotatingFileHandler
 
 
-def is_virtual_env() -> bool:
-    """Returns true when running in a virtual environment."""
-    return sys.prefix != sys.base_prefix
-
-
-def is_running_under_systemd() -> bool:
-    """Returns true when invoked by systemd (INVOCATION_ID is set)."""
-    return bool(os.environ.get("INVOCATION_ID"))
-
-
 def get_logger(name: str, path: str | None = None, level: int = logging.INFO) -> Logger:
     """Returns a logger configured for stdout/journald and optional rotating file logging.
 
@@ -102,19 +92,6 @@ def get_config_path() -> str:
         return "/etc/nuki-sesami"
     xdg_config = os.environ.get("XDG_CONFIG_HOME")
     base = os.path.expanduser(xdg_config) if xdg_config else os.path.join(os.path.expanduser("~"), ".config")
-    return os.path.join(base, "nuki-sesami")
-
-
-def get_log_dir() -> str:
-    """Returns the default directory when optional file logging is requested.
-
-    - Root (euid == 0): '/var/log/nuki-sesami'
-    - Regular user: '$XDG_STATE_HOME/nuki-sesami' or '~/.local/state/nuki-sesami'
-    """
-    if os.geteuid() == 0:
-        return "/var/log/nuki-sesami"
-    xdg_state = os.environ.get("XDG_STATE_HOME")
-    base = os.path.expanduser(xdg_state) if xdg_state else os.path.join(os.path.expanduser("~"), ".local", "state")
     return os.path.join(base, "nuki-sesami")
 
 

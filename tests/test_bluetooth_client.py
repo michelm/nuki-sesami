@@ -6,6 +6,7 @@ import pytest
 
 from nuki_sesami.bluetooth_client import (
     build_parser,
+    main,
     receive_status,
     send_alive,
     send_door_request,
@@ -191,6 +192,10 @@ def test_build_parser_defaults_and_required_addr():
     assert args.addr == "AA:BB:CC:DD:EE:FF"
     assert args.channel == 4
     assert args.maxrecv == 0
+    assert args.log_dir is None
+
+    args_with_log = parser.parse_args(["-a", "AA:BB:CC:DD:EE:FF", "--log-dir", "/tmp/bluetest-logs"])
+    assert args_with_log.log_dir == "/tmp/bluetest-logs"
 
     with pytest.raises(SystemExit) as exc_info:
         parser.parse_args([])
@@ -199,3 +204,20 @@ def test_build_parser_defaults_and_required_addr():
     with pytest.raises(SystemExit) as exc_info:
         parser.parse_args(["--version"])
     assert exc_info.value.code == 0
+
+
+def test_main_creates_log_file_when_log_dir_provided(tmp_path):
+    log_dir = tmp_path / "logs"
+    with (
+        patch("sys.argv", ["nuki-sesami-bluetest", "-a", "AA:BB:CC:DD:EE:FF", "--log-dir", str(log_dir), "--verbose"]),
+        patch("nuki_sesami.bluetooth_client.sesami_bluetooth_client", new=AsyncMock()) as mock_client,
+    ):
+        main()
+
+    mock_client.assert_awaited_once()
+    logger = mock_client.await_args.args[0]
+    assert logger.name == "nuki-sesami-bluetest"
+    assert (log_dir / "nuki-sesami-bluetest.log").exists()
+    for handler in list(logger.handlers):
+        logger.removeHandler(handler)
+        handler.close()
