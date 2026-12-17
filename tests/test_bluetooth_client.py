@@ -191,11 +191,17 @@ def test_build_parser_defaults_and_required_addr():
     args = parser.parse_args(["-a", "AA:BB:CC:DD:EE:FF"])
     assert args.addr == "AA:BB:CC:DD:EE:FF"
     assert args.channel == 4
+    assert args.door_request is None
+    assert args.test_requests is False
     assert args.maxrecv == 0
     assert args.log_dir is None
 
     args_with_log = parser.parse_args(["-a", "AA:BB:CC:DD:EE:FF", "--log-dir", "/tmp/bluetest-logs"])
     assert args_with_log.log_dir == "/tmp/bluetest-logs"
+
+    with pytest.raises(SystemExit) as exc_info:
+        parser.parse_args(["-a", "AA:BB:CC:DD:EE:FF", "-r", "2", "-t"])
+    assert exc_info.value.code == 2
 
     with pytest.raises(SystemExit) as exc_info:
         parser.parse_args([])

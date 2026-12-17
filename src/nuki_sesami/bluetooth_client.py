@@ -56,7 +56,7 @@ async def receive_status(
 
 
 async def sesami_bluetooth_client(
-    logger: logging.Logger, addr: str, channel: int, request: int, test_requests: bool, maxrecv: int
+    logger: logging.Logger, addr: str, channel: int, request: int | None, test_requests: bool, maxrecv: int
 ) -> None:
     sock = socket.socket(socket.AF_BLUETOOTH, socket.SOCK_STREAM, socket.BTPROTO_RFCOMM)
     try:
@@ -107,15 +107,18 @@ def build_parser(version: str) -> argparse.ArgumentParser:
     parser.add_argument(
         "-c", "--channel", help="bluetooth channel of the nuki-sesami device (raspberry-pi)", type=int, default=4
     )
-    parser.add_argument(
+    req_group = parser.add_mutually_exclusive_group()
+    req_group.add_argument(
         "-r",
         "--door-request",
         help="send door request (1=close, 2=open, 3=openhold)",
         type=int,
-        default=0,
+        default=None,
         choices=[1, 2, 3],
     )
-    parser.add_argument("-t", "--test-requests", help="test door requests (open, openhold, close)", action="store_true")
+    req_group.add_argument(
+        "-t", "--test-requests", help="test door requests (open, openhold, close)", action="store_true"
+    )
     parser.add_argument(
         "-m", "--maxrecv", help="maximum number of status messages to receive (<= 0 == infinite)", type=int, default=0
     )
@@ -142,7 +145,7 @@ def main() -> None:
     logger.debug("log-dir          : %s", logpath or "stdout")
     logger.debug("bluetooth.macaddr: %s", args.addr)
     logger.debug("bluetooth.channel: %i", args.channel)
-    logger.debug("door_request     : %i", args.door_request)
+    logger.debug("door_request     : %s", args.door_request)
     logger.debug("test_requests    : %s", args.test_requests)
     logger.debug("maxrecv          : %i", args.maxrecv)
 

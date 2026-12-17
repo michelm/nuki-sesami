@@ -5,7 +5,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import aiomqtt
 import pytest
 
-from nuki_sesami.bluetooth import SesamiBluetoothAgent, SesamiBluetoothProtocol, activate, mqtt_receiver
+from nuki_sesami.bluetooth import SesamiBluetoothAgent, SesamiBluetoothProtocol, activate, build_parser, mqtt_receiver
 from nuki_sesami.config import SesamiConfig
 from nuki_sesami.lock import NukiDoorsensorState, NukiLockState
 from nuki_sesami.state import DoorMode, DoorRequestState, DoorState, PushbuttonLogic
@@ -355,3 +355,16 @@ def test_bluetooth_agent_run_coroutine_does_not_log_cancelled_task():
     asyncio.run(run_test())
 
     logger.error.assert_not_called()
+
+
+def test_bluetooth_build_parser(capsys):
+    parser = build_parser("3.0.0")
+    args = parser.parse_args(["-c", "/tmp/cfg", "--log-dir", "/tmp/logs", "-V"])
+    assert args.cpath == "/tmp/cfg"
+    assert args.log_dir == "/tmp/logs"
+    assert args.verbose is True
+
+    with pytest.raises(SystemExit) as exc_info:
+        parser.parse_args(["--version"])
+    assert exc_info.value.code == 0
+    assert capsys.readouterr().out.strip() == "3.0.0"

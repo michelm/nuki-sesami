@@ -355,7 +355,7 @@ async def activate(logger: Logger, config: SesamiConfig, version: str) -> None:
         agent.deactivate()
 
 
-def main() -> None:
+def build_parser(version: str) -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="nuki-sesami-bluez",
         description="Receives door commands from smartphones via bluetooth and forwards these to nuki-sesami",
@@ -376,13 +376,14 @@ def main() -> None:
         default=None,
     )
     parser.add_argument("-V", "--verbose", help="be verbose", action="store_true")
-    parser.add_argument("-v", "--version", help="print version and exit", action="store_true")
+    parser.add_argument("-v", "--version", help="print version and exit", action="version", version=version)
+    return parser
 
-    args = parser.parse_args()
+
+def main() -> None:
     version = importlib.metadata.version("nuki-sesami")
-    if args.version:
-        print(version)  # noqa: T201
-        sys.exit(0)
+    parser = build_parser(version)
+    args = parser.parse_args()
 
     cpath = os.path.expanduser(args.cpath) if args.cpath else get_config_path()
     logpath = os.path.expanduser(args.log_dir) if args.log_dir else None

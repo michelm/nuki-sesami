@@ -479,7 +479,7 @@ def create_app(
     return app
 
 
-def main() -> None:
+def build_parser(version: str) -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="nuki-sesami-web",
         description="Web user interface for controlling and monitoring the Nuki Sesami electric door",
@@ -500,15 +500,16 @@ def main() -> None:
         default=None,
     )
     parser.add_argument("-H", "--host", help="bind host/IP override (defaults to config.json)", type=str, default=None)
-    parser.add_argument("-P", "--port", help="TCP port override (defaults to config.json)", type=int, default=None)
+    parser.add_argument("-p", "--port", help="TCP port override (defaults to config.json)", type=int, default=None)
     parser.add_argument("-V", "--verbose", help="be verbose", action="store_true")
-    parser.add_argument("-v", "--version", help="print version and exit", action="store_true")
+    parser.add_argument("-v", "--version", help="print version and exit", action="version", version=version)
+    return parser
 
-    args = parser.parse_args()
+
+def main() -> None:
     version = importlib.metadata.version("nuki-sesami")
-    if args.version:
-        print(version)  # noqa: T201
-        sys.exit(0)
+    parser = build_parser(version)
+    args = parser.parse_args()
 
     cpath = os.path.expanduser(args.cpath) if args.cpath else get_config_path()
     logpath = os.path.expanduser(args.log_dir) if args.log_dir else None

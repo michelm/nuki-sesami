@@ -5,7 +5,7 @@ import aiomqtt
 import pytest
 
 from nuki_sesami.config import SesamiConfig
-from nuki_sesami.controller import activate
+from nuki_sesami.controller import activate, build_parser
 from nuki_sesami.logic import OpenHoldStrategy, OpenStrategy, ToggleStrategy
 from nuki_sesami.state import PushbuttonLogic
 
@@ -160,3 +160,16 @@ def test_controller_activate_propagates_non_mqtt_error():
     fake_door.clear_mqtt.assert_called_once()
     fake_door.deactivate.assert_called_once()
     logger.error.assert_not_called()
+
+
+def test_controller_build_parser(capsys):
+    parser = build_parser("3.0.0")
+    args = parser.parse_args(["-c", "/tmp/cfg", "--log-dir", "/tmp/logs", "-V"])
+    assert args.cpath == "/tmp/cfg"
+    assert args.log_dir == "/tmp/logs"
+    assert args.verbose is True
+
+    with pytest.raises(SystemExit) as exc_info:
+        parser.parse_args(["--version"])
+    assert exc_info.value.code == 0
+    assert capsys.readouterr().out.strip() == "3.0.0"

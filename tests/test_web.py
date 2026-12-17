@@ -22,6 +22,7 @@ from nuki_sesami.web.server import (
     SesamiWebAgent,
     _apply_mqtt_message,
     _parse_door_request,
+    build_parser,
     create_app,
     mqtt_receiver,
     mqtt_worker,
@@ -354,3 +355,18 @@ def test_mqtt_worker_subscribes_and_clears_on_disconnect():
         logger.error.assert_called_once_with("[mqtt] connection failed (attempt %i)", 1)
 
     asyncio.run(run_test())
+
+
+def test_web_build_parser(capsys):
+    parser = build_parser("3.0.0")
+    args = parser.parse_args(["-c", "/tmp/cfg", "--log-dir", "/tmp/logs", "-H", "0.0.0.0", "-p", "8088", "-V"])
+    assert args.cpath == "/tmp/cfg"
+    assert args.log_dir == "/tmp/logs"
+    assert args.host == "0.0.0.0"
+    assert args.port == 8088
+    assert args.verbose is True
+
+    with pytest.raises(SystemExit) as exc_info:
+        parser.parse_args(["--version"])
+    assert exc_info.value.code == 0
+    assert capsys.readouterr().out.strip() == "3.0.0"
