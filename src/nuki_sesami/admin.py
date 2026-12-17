@@ -123,26 +123,6 @@ def _default_service_user_group() -> tuple[str, str]:
     return pw.pw_name, gr.gr_name
 
 
-def _env_str(name: str, default: str | None = None) -> str | None:
-    value = os.environ.get(name)
-    return value if value else default
-
-
-def _env_int(name: str, default: int) -> int:
-    value = os.environ.get(name)
-    if not value:
-        return default
-    try:
-        return int(value)
-    except ValueError:
-        err_msg = f"Invalid integer value for {name}: {value!r}"
-        raise ValueError(err_msg) from None
-
-
-def _env_bool(name: str) -> bool:
-    return os.environ.get(name, "").strip().lower() in {"1", "true", "yes", "on"}
-
-
 def detect_bluetooth_macaddr() -> str | None:
     """Best-effort detection of the local default Bluetooth controller MAC address."""
     bluetoothctl = shutil.which("bluetoothctl")
@@ -218,11 +198,7 @@ def load_env_file(env_path: str | None = None, *, required: bool = False) -> tup
 
 def _extract_env_file_args(argv: list[str] | None) -> tuple[str | None, str | None, bool]:
     """Pre-parses action, -e/--env-file, and --no-env-file before loading env defaults."""
-    pre_parser = argparse.ArgumentParser(add_help=False)
-    pre_parser.add_argument("action", nargs="?", default=None)
-    pre_parser.add_argument("-e", "--env-file", default=None)
-    pre_parser.add_argument("--no-env-file", action="store_true")
-    pre_args, _ = pre_parser.parse_known_args(argv)
+    pre_args, _ = build_parser("", use_env=False).parse_known_args(argv)
     return pre_args.action, pre_args.env_file, pre_args.no_env_file
 
 
@@ -626,20 +602,42 @@ def services_status(logger: Logger, dryrun: bool, *, include_web: bool = False) 
     run([*systemctl, "status", "--no-pager", *units], logger, check=False, dryrun=dryrun)
 
 
-def build_parser(version: str) -> argparse.ArgumentParser:
+def build_parser(version: str, *, use_env: bool = True) -> argparse.ArgumentParser:
     """Builds the CLI argument parser with NUKI_SESAMI_* environment variable defaults."""
+
+    def env_str(name: str, default: str | None = None) -> str | None:
+        if not use_env:
+            return default
+        return os.environ.get(name) or default
+
+    def env_int(name: str, default: int) -> int:
+        if not use_env or not (value := os.environ.get(name)):
+            return default
+        try:
+            return int(value)
+        except ValueError:
+            err_msg = f"Invalid integer value for {name}: {value!r}"
+            raise ValueError(err_msg) from None
+
+    def env_bool(name: str) -> bool:
+        return use_env and os.environ.get(name, "").strip().lower() in {"1", "true", "yes", "on"}
+
     parser = argparse.ArgumentParser(
         prog="nuki-sesami-admin",
         description="Setup, inspect, or remove nuki-sesami configuration and systemd services",
         epilog="The locksmith — forging configs, Mosquitto setup, and systemd services.",
         formatter_class=argparse.ArgumentDefaultsHelpFormatter,
+        add_help=use_env,
     )
 
-    parser.add_argument(
-        "action",
-        help="Setup, inspect status of, remove services, create an env template, or configure Mosquitto",
-        choices=["setup", "remove", "status", "env", "mosquitto"],
-    )
+    if use_env:
+        parser.add_argument(
+            "action",
+            help="Setup, inspect status of, remove services, create an env template, or configure Mosquitto",
+            choices=["setup", "remove", "status", "env", "mosquitto"],
+        )
+    else:
+        parser.add_argument("action", nargs="?", default=None)
     parser.add_argument(
         "-e",
         "--env-file",
@@ -670,7 +668,7 @@ def build_parser(version: str) -> argparse.ArgumentParser:
         "--cpath",
         help="configuration directory; defaults to ~/.config/nuki-sesami (env: NUKI_SESAMI_CPATH)",
         type=str,
-        default=_env_str("NUKI_SESAMI_CPATH"),
+        default=env_str("NUKI_SESAMI_CPATH"),
     )
     parser.add_argument(
         "--log-dir",
@@ -682,40 +680,40 @@ def build_parser(version: str) -> argparse.ArgumentParser:
         "--service-user",
         help="Linux user for systemd services; defaults to current user (env: NUKI_SESAMI_SERVICE_USER)",
         type=str,
-        default=_env_str("NUKI_SESAMI_SERVICE_USER"),
+        default=env_str("NUKI_SESAMI_SERVICE_USER"),
     )
     parser.add_argument(
         "--service-group",
         help="Linux group for systemd services; defaults to current primary group (env: NUKI_SESAMI_SERVICE_GROUP)",
         type=str,
-        default=_env_str("NUKI_SESAMI_SERVICE_GROUP"),
+        default=env_str("NUKI_SESAMI_SERVICE_GROUP"),
     )
     parser.add_argument(
         "-d",
         "--device",
         help="nuki hexadecimal device id, e.g. 3807B7EC (env: NUKI_SESAMI_DEVICE)",
         type=str,
-        default=_env_str("NUKI_SESAMI_DEVICE"),
+        default=env_str("NUKI_SESAMI_DEVICE"),
     )
     parser.add_argument(
         "-H",
         "--host",
         help="hostname or IP address of the mqtt broker, e.g. 'mqtt.local' (env: NUKI_SESAMI_HOST)",
-        default=_env_str("NUKI_SESAMI_HOST", "localhost"),
+        default=env_str("NUKI_SESAMI_HOST", "localhost"),
         type=str,
     )
     parser.add_argument(
         "-p",
         "--port",
         help="mqtt broker port number (env: NUKI_SESAMI_PORT)",
-        default=_env_int("NUKI_SESAMI_PORT", 1883),
+        default=env_int("NUKI_SESAMI_PORT", 1883),
         type=int,
     )
     parser.add_argument(
         "-U",
         "--username",
         help="mqtt authentication username (env: NUKI_SESAMI_USERNAME; password via NUKI_SESAMI_PASSWORD)",
-        default=_env_str("NUKI_SESAMI_USERNAME"),
+        default=env_str("NUKI_SESAMI_USERNAME"),
         type=str,
     )
     parser.add_argument(
@@ -723,55 +721,55 @@ def build_parser(version: str) -> argparse.ArgumentParser:
         "--blue-macaddr",
         help="bluetooth mac address to listen on, e.g. 'B8:27:EB:B9:2A:F0' (env: NUKI_SESAMI_BLUE_MACADDR)",
         type=str,
-        default=_env_str("NUKI_SESAMI_BLUE_MACADDR"),
+        default=env_str("NUKI_SESAMI_BLUE_MACADDR"),
     )
     parser.add_argument(
         "-b",
         "--blue-channel",
         help="bluetooth agent listen channel (env: NUKI_SESAMI_BLUE_CHANNEL)",
-        default=_env_int("NUKI_SESAMI_BLUE_CHANNEL", 4),
+        default=env_int("NUKI_SESAMI_BLUE_CHANNEL", 4),
         type=int,
     )
     parser.add_argument(
         "-n",
         "--blue-backlog",
         help="bluetooth maximum number of clients (env: NUKI_SESAMI_BLUE_BACKLOG)",
-        default=_env_int("NUKI_SESAMI_BLUE_BACKLOG", 10),
+        default=env_int("NUKI_SESAMI_BLUE_BACKLOG", 10),
         type=int,
     )
     parser.add_argument(
         "-1",
         "--gpio-pushbutton",
         help="pushbutton door/hold open request (gpio) pin (env: NUKI_SESAMI_GPIO_PUSHBUTTON)",
-        default=_env_int("NUKI_SESAMI_GPIO_PUSHBUTTON", 2),
+        default=env_int("NUKI_SESAMI_GPIO_PUSHBUTTON", 2),
         type=int,
     )
     parser.add_argument(
         "-2",
         "--gpio-opendoor",
         help="door open relay (gpio) pin (env: NUKI_SESAMI_GPIO_OPENDOOR)",
-        default=_env_int("NUKI_SESAMI_GPIO_OPENDOOR", 26),
+        default=env_int("NUKI_SESAMI_GPIO_OPENDOOR", 26),
         type=int,
     )
     parser.add_argument(
         "-3",
         "--gpio-openhold",
         help="door open and hold mode relay (gpio) pin (env: NUKI_SESAMI_GPIO_OPENHOLD)",
-        default=_env_int("NUKI_SESAMI_GPIO_OPENHOLD", 20),
+        default=env_int("NUKI_SESAMI_GPIO_OPENHOLD", 20),
         type=int,
     )
     parser.add_argument(
         "-4",
         "--gpio-openclose",
         help="door open/close mode relay (gpio) pin (env: NUKI_SESAMI_GPIO_OPENCLOSE)",
-        default=_env_int("NUKI_SESAMI_GPIO_OPENCLOSE", 21),
+        default=env_int("NUKI_SESAMI_GPIO_OPENCLOSE", 21),
         type=int,
     )
     parser.add_argument(
         "-B",
         "--pushbutton",
         help="pushbutton logic when pressed (env: NUKI_SESAMI_PUSHBUTTON)",
-        default=_env_str("NUKI_SESAMI_PUSHBUTTON", PushbuttonLogic.openhold.name),
+        default=env_str("NUKI_SESAMI_PUSHBUTTON", PushbuttonLogic.openhold.name),
         choices=[x.name for x in PushbuttonLogic],
         type=str,
     )
@@ -779,45 +777,45 @@ def build_parser(version: str) -> argparse.ArgumentParser:
         "-O",
         "--door-open-time",
         help="door open and close time when in 'normal' openclose mode (env: NUKI_SESAMI_DOOR_OPEN_TIME)",
-        default=_env_int("NUKI_SESAMI_DOOR_OPEN_TIME", 40),
+        default=env_int("NUKI_SESAMI_DOOR_OPEN_TIME", 40),
         type=int,
     )
     parser.add_argument(
         "-C",
         "--door-close-time",
         help="door close time when ending openhold mode (env: NUKI_SESAMI_DOOR_CLOSE_TIME)",
-        default=_env_int("NUKI_SESAMI_DOOR_CLOSE_TIME", 10),
+        default=env_int("NUKI_SESAMI_DOOR_CLOSE_TIME", 10),
         type=int,
     )
     parser.add_argument(
         "-L",
         "--lock-unlatch-time",
         help="lock unlatch time (env: NUKI_SESAMI_LOCK_UNLATCH_TIME)",
-        default=_env_int("NUKI_SESAMI_LOCK_UNLATCH_TIME", 4),
+        default=env_int("NUKI_SESAMI_LOCK_UNLATCH_TIME", 4),
         type=int,
     )
     parser.add_argument(
         "--web",
         help="install and enable the optional nuki-sesami-web service (env: NUKI_SESAMI_WEB)",
         action=argparse.BooleanOptionalAction,
-        default=_env_bool("NUKI_SESAMI_WEB"),
+        default=env_bool("NUKI_SESAMI_WEB"),
     )
     parser.add_argument(
         "--web-host",
         help="bind host/IP for nuki-sesami-web (env: NUKI_SESAMI_WEB_HOST)",
-        default=_env_str("NUKI_SESAMI_WEB_HOST", "127.0.0.1"),
+        default=env_str("NUKI_SESAMI_WEB_HOST", "127.0.0.1"),
         type=str,
     )
     parser.add_argument(
         "--web-port",
         help="TCP listen port for nuki-sesami-web (env: NUKI_SESAMI_WEB_PORT)",
-        default=_env_int("NUKI_SESAMI_WEB_PORT", 8080),
+        default=env_int("NUKI_SESAMI_WEB_PORT", 8080),
         type=int,
     )
     parser.add_argument(
         "--web-username",
         help="web UI authentication username (env: NUKI_SESAMI_WEB_USERNAME; password via NUKI_SESAMI_WEB_PASSWORD)",
-        default=_env_str("NUKI_SESAMI_WEB_USERNAME"),
+        default=env_str("NUKI_SESAMI_WEB_USERNAME"),
         type=str,
     )
     parser.add_argument(

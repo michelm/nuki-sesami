@@ -9,6 +9,7 @@ from unittest.mock import MagicMock, patch
 import pytest
 
 from nuki_sesami.admin import (
+    _extract_env_file_args,
     auth_file_create,
     build_parser,
     clients_file_create,
@@ -894,3 +895,36 @@ def test_get_default_env_file_follows_config_path(tmp_path):
 
     with patch("os.geteuid", return_value=1000), patch.dict(os.environ, {}, clear=True):
         assert get_default_env_file() == os.path.join(os.path.expanduser("~"), ".config", "nuki-sesami", "setup.env")
+
+
+@pytest.mark.parametrize(
+    ("argv", "expected"),
+    [
+        (["setup"], ("setup", None, False)),
+        (["-d", "3807B7EC", "env"], ("env", None, False)),
+        (["-H", "env", "setup"], ("setup", None, False)),
+        (["--force", "-e", "/tmp/a.env", "env"], ("env", "/tmp/a.env", False)),
+        (["--env-file=/tmp/a.env", "--no-env-file", "status"], ("status", "/tmp/a.env", True)),
+        (["-e/tmp/a.env", "setup"], ("setup", "/tmp/a.env", False)),
+        (["-Vd", "3807B7EC", "env"], ("env", None, False)),
+        (["-Ve", "/tmp/a.env", "setup"], ("setup", "/tmp/a.env", False)),
+        (["--", "env"], ("env", None, False)),
+        ([], (None, None, False)),
+    ],
+)
+def test_extract_env_file_args_with_preceding_flags(argv, expected):
+    assert _extract_env_file_args(argv) == expected
+
+
+def test_main_skips_loading_env_file_when_flags_precede_env_action(tmp_path):
+    target_env = str(tmp_path / "new.env")
+    with (
+        patch("sys.argv", ["nuki-sesami-admin", "-d", "3807B7EC", "-e", target_env, "env", "--dryrun"]),
+        patch("nuki_sesami.admin.load_env_file") as mock_load_env,
+        patch("nuki_sesami.admin.env_file_create") as mock_create,
+    ):
+        main()
+
+    mock_load_env.assert_not_called()
+    mock_create.assert_called_once()
+    assert mock_create.call_args.args[1] == target_env
