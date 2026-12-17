@@ -140,7 +140,7 @@ def test_mosquitto_setup_shared_broker_reuses_password_file_and_reloads(tmp_path
     logger = MagicMock(spec=logging.Logger)
     interactive_cmds: list[list[str]] = []
 
-    def user_exists(_path, username, _sudo, _logger):
+    def user_exists(_path, username, _sudo, _logger, **_kwargs):
         return username == "nuki"
 
     with (
@@ -360,7 +360,70 @@ def test_user_exists_in_passwords_direct_read_and_sudo_fallback_logging(tmp_path
         "/etc/mosquitto/passwords",
     )
     mock_run.assert_called_once_with(
-        ["sudo", "grep", "-q", "^sesami:", "/etc/mosquitto/passwords"],
+        ["sudo", "grep", "-qE", "--", "^sesami:", "/etc/mosquitto/passwords"],
         check=False,
         capture_output=True,
     )
+
+
+def test_user_exists_in_passwords_escapes_regex_and_skips_sudo_on_dryrun():
+    logger = MagicMock(spec=logging.Logger)
+    grep_found = subprocess.CompletedProcess(["sudo", "grep"], 0)
+
+    with (
+        patch("builtins.open", side_effect=PermissionError("permission denied")),
+        patch("subprocess.run", return_value=grep_found) as mock_run,
+    ):
+        assert _user_exists_in_passwords("/etc/mosquitto/passwords", "-john.doe[1]+", ["sudo"], logger) is True
+
+    mock_run.assert_called_once_with(
+        ["sudo", "grep", "-qE", "--", r"^-john\.doe\[1\]\+:", "/etc/mosquitto/passwords"],
+        check=False,
+        capture_output=True,
+    )
+
+    # Dry-run must never invoke sudo grep when password_file is unreadable
+    logger.reset_mock()
+    with (
+        patch("builtins.open", side_effect=PermissionError("permission denied")),
+        patch("subprocess.run") as mock_run,
+    ):
+        assert _user_exists_in_passwords("/etc/mosquitto/passwords", "sesami", ["sudo"], logger, dryrun=True) is False
+
+    mock_run.assert_not_called()
+    logger.info.assert_called_once()
+    assert "[dryrun]" in logger.info.call_args.args[0]
+
+
+def test_mosquitto_setup_warns_when_requested_port_missing_on_existing_config(tmp_path):
+    conf_file = tmp_path / "mosquitto.conf"
+    conf_dir = tmp_path / "conf.d"
+    conf_dir.mkdir()
+    conf_file.write_text("listener 1883\nallow_anonymous false\npassword_file /etc/mosquitto/passwords\n")
+    dropin = conf_dir / "nuki-sesami.conf"
+
+    logger = MagicMock(spec=logging.Logger)
+    with (
+        patch("os.geteuid", return_value=0),
+        patch("nuki_sesami.mosquitto._mosquitto_binaries_present", return_value=True),
+        patch("nuki_sesami.mosquitto._file_is_nonempty", return_value=True),
+        patch("nuki_sesami.mosquitto._user_exists_in_passwords", return_value=True),
+        patch("nuki_sesami.mosquitto._service_is_active", return_value=True),
+        patch("nuki_sesami.mosquitto._run_interactive"),
+        patch("nuki_sesami.mosquitto.run") as mock_run,
+    ):
+        mosquitto_setup(
+            logger,
+            port=1884,
+            dryrun=False,
+            conf_file=str(conf_file),
+            conf_dir=str(conf_dir),
+            dropin_file=str(dropin),
+        )
+
+    logger.warning.assert_called_once()
+    warning_msg = logger.warning.call_args.args[0] % logger.warning.call_args.args[1:]
+    assert "listeners: 1883" in warning_msg
+    assert "requested port 1884" in warning_msg
+    called_cmds = [call.args[0] for call in mock_run.call_args_list]
+    assert not any("install" in cmd for cmd in called_cmds)

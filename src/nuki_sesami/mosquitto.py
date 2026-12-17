@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import glob
 import os
+import re
 import shutil
 import subprocess
 import tempfile
@@ -117,7 +118,17 @@ def _file_is_nonempty(path: str) -> bool:
         return False
 
 
-def _user_exists_in_passwords(path: str, username: str, sudo: list[str], logger: Logger) -> bool:
+ERE_META_RE = re.compile(r"([\\.^$*+?()[\]{}|])")
+
+
+def _ere_escape(value: str) -> str:
+    """Escapes POSIX ERE metacharacters so a string matches literally in `grep -E`."""
+    return ERE_META_RE.sub(r"\\\1", value)
+
+
+def _user_exists_in_passwords(
+    path: str, username: str, sudo: list[str], logger: Logger, *, dryrun: bool = False
+) -> bool:
     prefix = f"{username}:"
     try:
         with open(path, encoding="utf-8") as f:
@@ -125,8 +136,12 @@ def _user_exists_in_passwords(path: str, username: str, sudo: list[str], logger:
     except PermissionError:
         if not sudo:
             return False
+        if dryrun:
+            logger.info("[dryrun] cannot read '%s' without sudo; skipping lookup for user '%s'", path, username)
+            return False
         logger.info("checking if user '%s' exists in '%s' (requires sudo)", username, path)
-        proc = subprocess.run([*sudo, "grep", "-q", f"^{prefix}", path], check=False, capture_output=True)
+        pattern = f"^{_ere_escape(username)}:"
+        proc = subprocess.run([*sudo, "grep", "-qE", "--", pattern, path], check=False, capture_output=True)
         return proc.returncode == 0
     except OSError:
         return False
@@ -231,7 +246,7 @@ def mosquitto_setup(
             file_nonempty = True
             created_passwords_file = True
             passwords_changed = True
-        elif created_passwords_file or not _user_exists_in_passwords(passwords_file, user, sudo, logger):
+        elif created_passwords_file or not _user_exists_in_passwords(passwords_file, user, sudo, logger, dryrun=dryrun):
             _run_interactive([*sudo, "mosquitto_passwd", passwords_file, user], logger, dryrun=dryrun)
             passwords_changed = True
         else:
@@ -249,6 +264,15 @@ def mosquitto_setup(
                 "add 'allow_anonymous false' and 'password_file %s' to your existing mosquitto config",
                 port,
                 passwords_file,
+            )
+        elif not info.has_listener(port):
+            configured_ports = sorted({p for p, _ in info.listeners})
+            ports_desc = ", ".join(str(p) for p in configured_ports) if configured_ports else "none"
+            logger.warning(
+                "existing mosquitto configuration detected (listeners: %s), but no listener on requested port %i; "
+                "leaving listener/config files unchanged — update your mosquitto config or pass matching --port",
+                ports_desc,
+                port,
             )
         else:
             logger.info("existing mosquitto configuration detected; leaving listener/config files unchanged")
