@@ -7,6 +7,7 @@ import subprocess
 from unittest.mock import MagicMock, patch
 
 import pytest
+from pydantic import ValidationError
 
 from nuki_sesami.admin import (
     _extract_env_file_args,
@@ -1042,3 +1043,86 @@ def test_services_create_skips_chown_when_service_user_matches_current_user(tmp_
 
     chown_calls = [c for c in mock_run.call_args_list if "chown" in c.args[0]]
     assert chown_calls == []
+
+
+@pytest.mark.parametrize(
+    "overrides",
+    [
+        {"port": 99999},
+        {"blue_macaddr": "not-a-mac"},
+        {"gpio_opendoor": 2},  # duplicates gpio_pushbutton=2
+        {"door_open_time": 0},
+    ],
+)
+def test_config_file_create_validates_with_sesami_config(tmp_path, overrides):
+    logger = logging.getLogger("test-admin")
+    args = _make_setup_args(**overrides)
+
+    with pytest.raises(ValidationError):
+        config_file_create(logger, str(tmp_path), args)
+
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_services_create_with_web_requires_web_extra(tmp_path):
+    logger = logging.getLogger("test-admin")
+    args = _make_setup_args(username="sesami", web=True, web_username="admin")
+
+    with (
+        patch.dict(
+            os.environ,
+            {"NUKI_SESAMI_PASSWORD": "mqtt-secret", "NUKI_SESAMI_WEB_PASSWORD": "web-secret"},
+            clear=False,
+        ),
+        patch("nuki_sesami.admin._web_extra_installed", return_value=False),
+        pytest.raises(RuntimeError, match=r"nuki-sesami\[web\]"),
+    ):
+        services_create(logger, str(tmp_path), args)
+
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_services_create_without_web_cleans_up_stale_web_auth_and_service(tmp_path):
+    logger = MagicMock(spec=logging.Logger)
+    web_auth = tmp_path / "web-auth.json"
+    web_auth.write_text('{"username": "admin"}')
+    args_dry = _make_setup_args(username="sesami", web=False, dryrun=True)
+
+    with (
+        patch.dict(os.environ, {"NUKI_SESAMI_PASSWORD": "mqtt-secret"}, clear=False),
+        patch("nuki_sesami.admin._web_unit_installed", return_value=True),
+        patch("nuki_sesami.admin.systemd_service_create"),
+        patch("nuki_sesami.admin.systemd_service_remove") as mock_remove,
+        patch("nuki_sesami.admin.run"),
+    ):
+        services_create(logger, str(tmp_path), args_dry)
+
+    assert web_auth.exists()
+    mock_remove.assert_called_once()
+    assert mock_remove.call_args.args[2:] == ("nuki-sesami-web", True)
+
+    args_real = _make_setup_args(username="sesami", web=False, dryrun=False)
+    with (
+        patch.dict(os.environ, {"NUKI_SESAMI_PASSWORD": "mqtt-secret"}, clear=False),
+        patch("nuki_sesami.admin._web_unit_installed", return_value=True),
+        patch("nuki_sesami.admin.systemd_service_create"),
+        patch("nuki_sesami.admin.systemd_service_remove") as mock_remove,
+        patch("nuki_sesami.admin.run"),
+    ):
+        services_create(logger, str(tmp_path), args_real)
+
+    assert not web_auth.exists()
+    mock_remove.assert_called_once()
+    assert mock_remove.call_args.args[2:] == ("nuki-sesami-web", False)
+
+
+def test_main_handles_invalid_env_int_cleanly(capsys):
+    with (
+        patch("sys.argv", ["nuki-sesami-admin", "status", "--no-env-file"]),
+        patch.dict(os.environ, {"NUKI_SESAMI_PORT": "not-an-int"}, clear=False),
+        pytest.raises(SystemExit) as exc_info,
+    ):
+        main()
+
+    assert exc_info.value.code == 1
+    assert "Invalid integer value for NUKI_SESAMI_PORT" in capsys.readouterr().err

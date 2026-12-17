@@ -1,6 +1,7 @@
 import argparse
 import grp
 import importlib.metadata
+import importlib.util
 import json
 import logging
 import os
@@ -13,11 +14,12 @@ import sys
 import tempfile
 from logging import Logger
 
+from nuki_sesami.config import SesamiConfig
 from nuki_sesami.error import SesamiArgError, SesamiEnvError
 from nuki_sesami.mosquitto import mosquitto_setup
 from nuki_sesami.state import PushbuttonLogic
 from nuki_sesami.util import get_config_path, get_logger, run
-from nuki_sesami.web.auth import create_web_auth_record
+from nuki_sesami.web.auth import WEB_AUTH_FILENAME, create_web_auth_record
 
 SYSTEMD_UNIT_DIR = "/etc/systemd/system"
 LEGACY_SYSTEMD_UNIT_DIR = "/lib/systemd/system"
@@ -370,6 +372,8 @@ def config_file_create(logger: Logger, cpath: str, args: argparse.Namespace, *, 
             "port": getattr(args, "web_port", 8080),
         }
 
+    SesamiConfig.model_validate(config)
+
     _write_json_with_preview(
         logger,
         cpath,
@@ -543,6 +547,18 @@ def systemd_service_create(
         raise
 
 
+def _web_extra_installed() -> bool:
+    """Returns True when the optional 'web' extra (aiohttp) is installed."""
+    return importlib.util.find_spec("aiohttp") is not None
+
+
+def _web_unit_installed() -> bool:
+    """Returns True if nuki-sesami-web.service exists in a systemd unit directory."""
+    return os.path.exists(f"{SYSTEMD_UNIT_DIR}/nuki-sesami-web.service") or os.path.exists(
+        f"{LEGACY_SYSTEMD_UNIT_DIR}/nuki-sesami-web.service"
+    )
+
+
 def services_create(logger: Logger, cpath: str, args: argparse.Namespace) -> None:
     """Create nuki-sesami config files and installs systemd services.
 
@@ -563,6 +579,9 @@ def services_create(logger: Logger, cpath: str, args: argparse.Namespace) -> Non
     web_username = getattr(args, "web_username", None)
     web_password = os.environ.get(WEB_AUTH_ENV)
     if web_enabled:
+        if not _web_extra_installed():
+            err_msg = 'nuki-sesami-web requires the optional "web" extra: pip install "nuki-sesami[web]"'
+            raise RuntimeError(err_msg)
         if not web_password:
             raise SesamiEnvError(WEB_AUTH_ENV)
         if not web_username:
@@ -578,7 +597,15 @@ def services_create(logger: Logger, cpath: str, args: argparse.Namespace) -> Non
     config_files = ["config.json", "auth.json", "clients.json"]
     if web_enabled:
         web_auth_file_create(logger, cpath, web_username, web_password, dryrun=args.dryrun)
-        config_files.append("web-auth.json")
+        config_files.append(WEB_AUTH_FILENAME)
+    else:
+        web_auth_path = os.path.join(cpath, WEB_AUTH_FILENAME)
+        if os.path.exists(web_auth_path):
+            if args.dryrun:
+                logger.info("[dryrun] remove '%s'", web_auth_path)
+            else:
+                os.unlink(web_auth_path)
+                logger.info("removed '%s'", web_auth_path)
 
     user, group = _resolve_service_user_group(service_user, service_group)
     _chown_config_files(logger, cpath, config_files, user, group, dryrun=args.dryrun)
@@ -603,6 +630,8 @@ def services_create(logger: Logger, cpath: str, args: argparse.Namespace) -> Non
         )
 
     systemctl = ["systemctl"] if os.geteuid() == 0 else ["sudo", "systemctl"]
+    if not web_enabled and _web_unit_installed():
+        systemd_service_remove(logger, systemctl, "nuki-sesami-web", args.dryrun)
     run([*systemctl, "daemon-reload"], logger, check=True, dryrun=args.dryrun)
     for unit in units:
         run([*systemctl, "enable", unit], logger, check=True, dryrun=args.dryrun)
@@ -928,7 +957,11 @@ def main() -> None:
                 sys.stderr.write(f"error: {err}\n")
                 sys.exit(1)
 
-    parser = build_parser(version)
+    try:
+        parser = build_parser(version)
+    except ValueError as err:
+        sys.stderr.write(f"error: {err}\n")
+        sys.exit(1)
 
     args = parser.parse_args()
     cpath = os.path.expanduser(args.cpath) if args.cpath else get_config_path()
