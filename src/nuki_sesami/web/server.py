@@ -352,7 +352,7 @@ async def _basic_auth_middleware(
     auth = request.app.get(APP_AUTH_KEY)
     if auth is not None:
         creds = parse_basic_auth_header(request.headers.get("Authorization"))
-        if creds is None or not auth.verify(creds[0], creds[1]):
+        if creds is None or not await asyncio.to_thread(auth.verify, creds[0], creds[1]):
             return web.Response(
                 status=401,
                 text="Unauthorized",

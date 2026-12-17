@@ -1,6 +1,7 @@
 import asyncio
 import base64
 import json
+import threading
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -384,5 +385,35 @@ def test_index_html_handles_terminal_sse_close():
             assert "Disconnected" in html
             assert "handleStreamClosed" in html
             assert "scheduleReconnect" in html
+
+    asyncio.run(run_test())
+
+
+def test_basic_auth_middleware_runs_verify_off_event_loop_thread(tmp_path):
+    record = create_web_auth_record("sesami", "doorpass")
+    (tmp_path / "web-auth.json").write_text(json.dumps(record))
+    auth = load_web_auth(str(tmp_path))
+    assert auth is not None
+
+    verify_threads: list[int] = []
+    real_verify = auth.verify
+
+    def spy_verify(username: str, password: str) -> bool:
+        verify_threads.append(threading.get_ident())
+        return real_verify(username, password)
+
+    async def run_test():
+        loop_thread = threading.get_ident()
+        agent = SesamiWebAgent(MagicMock(), "3807B7EC", "3.0.0")
+        app = create_app(agent, auth=auth, start_mqtt=False)
+        headers = _basic_auth_header("sesami", "doorpass")
+
+        with patch.object(WebAuthConfig, "verify", side_effect=spy_verify):
+            async with TestClient(TestServer(app)) as client:
+                resp = await client.get("/api/status", headers=headers)
+                assert resp.status == 200
+
+        assert len(verify_threads) == 1
+        assert verify_threads[0] != loop_thread
 
     asyncio.run(run_test())
