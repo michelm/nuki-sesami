@@ -10,6 +10,7 @@ import pytest
 
 from nuki_sesami.admin import (
     _extract_env_file_args,
+    _resolve_service_user_group,
     auth_file_create,
     build_parser,
     clients_file_create,
@@ -928,3 +929,116 @@ def test_main_skips_loading_env_file_when_flags_precede_env_action(tmp_path):
     mock_load_env.assert_not_called()
     mock_create.assert_called_once()
     assert mock_create.call_args.args[1] == target_env
+
+
+def test_resolve_service_user_group_uses_target_users_primary_group():
+    fake_pw = MagicMock(pw_gid=2000)
+    fake_gr = MagicMock(gr_name="sesamigrp")
+
+    with (
+        patch("nuki_sesami.admin._default_service_user_group", return_value=("root", "root")),
+        patch("pwd.getpwnam", return_value=fake_pw),
+        patch("grp.getgrgid", return_value=fake_gr),
+    ):
+        assert _resolve_service_user_group("sesami", None) == ("sesami", "sesamigrp")
+        assert _resolve_service_user_group("sesami", "customgrp") == ("sesami", "customgrp")
+        assert _resolve_service_user_group(None, None) == ("root", "root")
+
+    with (
+        patch("nuki_sesami.admin._default_service_user_group", return_value=("pi", "pi")),
+        patch("pwd.getpwnam", side_effect=KeyError("missing")),
+    ):
+        assert _resolve_service_user_group("unknownuser", None) == ("unknownuser", "pi")
+
+
+def test_services_create_chowns_config_files_for_different_service_user(tmp_path):
+    logger = logging.getLogger("test-admin")
+    args = _make_setup_args(
+        username="sesami",
+        dryrun=False,
+        web=True,
+        web_host="127.0.0.1",
+        web_port=8080,
+        web_username="admin",
+        service_user="sesami",
+        service_group="sesamigrp",
+    )
+
+    call_order: list[str] = []
+
+    def track_run(cmd, *_args, **_kwargs):
+        if "chown" in cmd:
+            call_order.append("chown")
+
+    def track_service(*_args, **_kwargs):
+        call_order.append("service")
+
+    with (
+        patch.dict(
+            os.environ,
+            {"NUKI_SESAMI_PASSWORD": "mqtt-secret", "NUKI_SESAMI_WEB_PASSWORD": "web-secret"},
+            clear=False,
+        ),
+        patch("os.geteuid", return_value=1000),
+        patch("nuki_sesami.admin._default_service_user_group", return_value=("pi", "pi")),
+        patch("nuki_sesami.admin.run", side_effect=track_run) as mock_run,
+        patch("nuki_sesami.admin.systemd_service_create", side_effect=track_service),
+    ):
+        services_create(logger, str(tmp_path), args)
+
+    expected_paths = [
+        str(tmp_path / "config.json"),
+        str(tmp_path / "auth.json"),
+        str(tmp_path / "clients.json"),
+        str(tmp_path / "web-auth.json"),
+    ]
+    mock_run.assert_any_call(
+        ["sudo", "chown", "sesami:sesamigrp", *expected_paths],
+        logger,
+        check=True,
+        dryrun=False,
+    )
+    assert call_order[0] == "chown"
+    assert call_order[1:] == ["service", "service", "service"]
+
+
+def test_services_create_chown_as_root_and_dryrun(tmp_path):
+    logger = MagicMock(spec=logging.Logger)
+    args = _make_setup_args(
+        username="sesami",
+        dryrun=True,
+        web=False,
+        service_user="sesami",
+        service_group="sesamigrp",
+    )
+
+    with (
+        patch.dict(os.environ, {"NUKI_SESAMI_PASSWORD": "mqtt-secret"}, clear=False),
+        patch("os.geteuid", return_value=0),
+        patch("nuki_sesami.admin._default_service_user_group", return_value=("root", "root")),
+        patch("shutil.which", side_effect=lambda name: f"/usr/local/bin/{name}"),
+        patch("subprocess.run") as mock_subproc,
+    ):
+        services_create(logger, str(tmp_path), args)
+
+    assert list(tmp_path.iterdir()) == []
+    mock_subproc.assert_not_called()
+    logged = "\n".join(call.args[0] % call.args[1:] for call in logger.info.call_args_list)
+    assert f"[dryrun] run 'chown sesami:sesamigrp {tmp_path / 'config.json'}" in logged
+    assert str(tmp_path / "auth.json") in logged
+
+
+def test_services_create_skips_chown_when_service_user_matches_current_user(tmp_path):
+    logger = logging.getLogger("test-admin")
+    args = _make_setup_args(username="sesami", dryrun=False, service_user="pi", service_group="pi")
+
+    with (
+        patch.dict(os.environ, {"NUKI_SESAMI_PASSWORD": "mqtt-secret"}, clear=False),
+        patch("nuki_sesami.admin._default_service_user_group", return_value=("pi", "pi")),
+        patch("nuki_sesami.admin.systemd_service_create"),
+        patch("nuki_sesami.admin.run") as mock_run,
+    ):
+        services_create(logger, str(tmp_path), args)
+
+    chown_calls = [c for c in mock_run.call_args_list if "chown" in c.args[0]]
+    assert chown_calls == []

@@ -123,6 +123,41 @@ def _default_service_user_group() -> tuple[str, str]:
     return pw.pw_name, gr.gr_name
 
 
+def _resolve_service_user_group(service_user: str | None, service_group: str | None) -> tuple[str, str]:
+    """Resolves effective (user, group) for systemd services and config ownership."""
+    default_user, default_group = _default_service_user_group()
+    user = service_user or default_user
+    if service_group:
+        group = service_group
+    elif service_user and service_user != default_user:
+        try:
+            group = grp.getgrgid(pwd.getpwnam(service_user).pw_gid).gr_name
+        except KeyError:
+            group = default_group
+    else:
+        group = default_group
+    return user, group
+
+
+def _chown_config_files(
+    logger: Logger,
+    cpath: str,
+    filenames: list[str],
+    user: str,
+    group: str,
+    *,
+    dryrun: bool = False,
+) -> None:
+    """Updates ownership of config/auth files when services run as another user or group."""
+    default_user, default_group = _default_service_user_group()
+    if user == default_user and group == default_group:
+        return
+    resolved_cpath = os.path.abspath(os.path.expanduser(cpath))
+    paths = [os.path.join(resolved_cpath, name) for name in filenames]
+    chown = ["chown"] if os.geteuid() == 0 else ["sudo", "chown"]
+    run([*chown, f"{user}:{group}", *paths], logger, check=True, dryrun=dryrun)
+
+
 def detect_bluetooth_macaddr() -> str | None:
     """Best-effort detection of the local default Bluetooth controller MAC address."""
     bluetoothctl = shutil.which("bluetoothctl")
@@ -467,9 +502,7 @@ def systemd_service_create(
         logger.error(err_msg)
         raise FileNotFoundError(err_msg)
 
-    default_user, default_group = _default_service_user_group()
-    user = service_user or default_user
-    group = service_group or default_group
+    user, group = _resolve_service_user_group(service_user, service_group)
     resolved_cpath = os.path.abspath(os.path.expanduser(cpath))
 
     dst = f"{SYSTEMD_UNIT_DIR}/{name}.service"
@@ -542,8 +575,13 @@ def services_create(logger: Logger, cpath: str, args: argparse.Namespace) -> Non
     config_file_create(logger, cpath, args, dryrun=args.dryrun)
     auth_file_create(logger, cpath, args.username, password, dryrun=args.dryrun)
     clients_file_create(logger, cpath, dryrun=args.dryrun)
+    config_files = ["config.json", "auth.json", "clients.json"]
     if web_enabled:
         web_auth_file_create(logger, cpath, web_username, web_password, dryrun=args.dryrun)
+        config_files.append("web-auth.json")
+
+    user, group = _resolve_service_user_group(service_user, service_group)
+    _chown_config_files(logger, cpath, config_files, user, group, dryrun=args.dryrun)
 
     if no_systemd:
         logger.info("skipping systemd service installation (--no-systemd)")
@@ -845,12 +883,12 @@ def _log_action_args(logger: Logger, version: str, cpath: str, args: argparse.Na
     elif args.action == "status":
         logger.debug("web.enabled       : %s", args.web)
     elif args.action == "setup":
-        default_user, default_group = _default_service_user_group()
         logger.debug("config-path       : %s", cpath)
         logger.debug("systemd           : %s", not args.no_systemd)
         if not args.no_systemd:
-            logger.debug("service.user      : %s", args.service_user or default_user)
-            logger.debug("service.group     : %s", args.service_group or default_group)
+            service_user, service_group = _resolve_service_user_group(args.service_user, args.service_group)
+            logger.debug("service.user      : %s", service_user)
+            logger.debug("service.group     : %s", service_group)
         logger.debug("nuki.device       : %s", args.device)
         logger.debug("mqtt.host         : %s", args.host)
         logger.debug("mqtt.port         : %i", args.port)
