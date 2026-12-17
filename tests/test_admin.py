@@ -15,6 +15,7 @@ from nuki_sesami.admin import (
     config_file_create,
     detect_bluetooth_macaddr,
     env_file_create,
+    get_default_env_file,
     load_env_file,
     main,
     parse_env_file,
@@ -750,6 +751,10 @@ def test_services_status():
 
 def test_build_parser_env_action():
     parser = build_parser("3.0.0")
+    default_env_args = parser.parse_args(["env"])
+    assert default_env_args.env_file is None
+    assert "mosquitto" in parser.format_help()
+
     args = parser.parse_args(["env", "--env-file", "/tmp/custom.env", "--force"])
     assert args.action == "env"
     assert args.env_file == "/tmp/custom.env"
@@ -861,3 +866,31 @@ def test_main_uses_admin_logger_name(tmp_path):
     for handler in list(logger.handlers):
         logger.removeHandler(handler)
         handler.close()
+
+
+def test_get_default_env_file_follows_config_path(tmp_path):
+    with patch("os.geteuid", return_value=0):
+        assert get_default_env_file() == "/etc/nuki-sesami/setup.env"
+
+    xdg_dir = str(tmp_path / "xdg-cfg")
+    with (
+        patch("os.geteuid", return_value=1000),
+        patch.dict(os.environ, {"XDG_CONFIG_HOME": xdg_dir}, clear=False),
+    ):
+        expected = os.path.join(xdg_dir, "nuki-sesami", "setup.env")
+        assert get_default_env_file() == expected
+
+        logger = logging.getLogger("test-admin")
+        with patch("nuki_sesami.admin.detect_bluetooth_macaddr", return_value=None):
+            created = env_file_create(logger)
+        assert created == expected
+        assert os.path.isfile(expected)
+
+        with patch.dict(os.environ, {"XDG_CONFIG_HOME": xdg_dir}, clear=True):
+            loaded_path, loose = load_env_file(None)
+            assert loaded_path == expected
+            assert loose is False
+            assert os.environ["NUKI_SESAMI_USERNAME"] == "sesami"
+
+    with patch("os.geteuid", return_value=1000), patch.dict(os.environ, {}, clear=True):
+        assert get_default_env_file() == os.path.join(os.path.expanduser("~"), ".config", "nuki-sesami", "setup.env")

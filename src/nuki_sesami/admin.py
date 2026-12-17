@@ -24,7 +24,7 @@ LEGACY_SYSTEMD_UNIT_DIR = "/lib/systemd/system"
 DEVICE_ENV = "NUKI_SESAMI_DEVICE"
 MQTT_AUTH_ENV = "NUKI_SESAMI_PASSWORD"
 WEB_AUTH_ENV = "NUKI_SESAMI_WEB_PASSWORD"
-DEFAULT_ENV_FILE = "~/.config/nuki-sesami/setup.env"
+DEFAULT_ENV_FILENAME = "setup.env"
 BLUETOOTH_MAC_RE = re.compile(r"^Controller\s+([0-9A-Fa-f]{2}(?::[0-9A-Fa-f]{2}){5})\b")
 MIN_QUOTED_LEN = 2
 
@@ -193,12 +193,17 @@ def parse_env_file(path: str) -> dict[str, str]:
     return values
 
 
+def get_default_env_file() -> str:
+    """Returns the default env file path inside the active config directory."""
+    return os.path.join(get_config_path(), DEFAULT_ENV_FILENAME)
+
+
 def load_env_file(env_path: str | None = None, *, required: bool = False) -> tuple[str | None, bool]:
     """Loads env vars from an env file into os.environ without overwriting existing vars.
 
     Returns (loaded_path_or_none, has_loose_permissions).
     """
-    path = os.path.expanduser(env_path or DEFAULT_ENV_FILE)
+    path = os.path.expanduser(env_path) if env_path else get_default_env_file()
     if not os.path.exists(path):
         if required:
             err_msg = f"Environment file not found: '{path}'"
@@ -293,13 +298,13 @@ def _write_json_with_preview(
 
 def env_file_create(
     logger: Logger,
-    env_path: str = DEFAULT_ENV_FILE,
+    env_path: str | None = None,
     *,
     force: bool = False,
     dryrun: bool = False,
 ) -> str:
     """Creates a restricted (0600) environment variables template file."""
-    path = os.path.expanduser(env_path)
+    path = os.path.expanduser(env_path) if env_path else get_default_env_file()
     if os.path.exists(path) and not force:
         err_msg = f"Environment file already exists: '{path}' (pass --force to overwrite)"
         raise FileExistsError(err_msg)
@@ -638,13 +643,16 @@ def build_parser(version: str) -> argparse.ArgumentParser:
     parser.add_argument(
         "-e",
         "--env-file",
-        help="path to environment file (loaded by setup/status/remove; created by env)",
+        help=(
+            "path to environment file; defaults to ~/.config/nuki-sesami/setup.env "
+            "(or /etc/nuki-sesami/setup.env as root); loaded by setup/status/remove/mosquitto, created by env"
+        ),
         type=str,
-        default=DEFAULT_ENV_FILE,
+        default=None,
     )
     parser.add_argument(
         "--no-env-file",
-        help="do not load ~/.config/nuki-sesami/setup.env automatically",
+        help="do not load the default setup.env file automatically",
         action="store_true",
     )
     parser.add_argument(
@@ -829,7 +837,9 @@ def _log_action_args(logger: Logger, version: str, cpath: str, args: argparse.Na
     logger.debug("action            : %s", args.action)
     logger.debug("dryrun            : %s", args.dryrun)
     if args.action == "env":
-        logger.debug("env-file          : %s", os.path.expanduser(args.env_file))
+        logger.debug(
+            "env-file          : %s", os.path.expanduser(args.env_file) if args.env_file else get_default_env_file()
+        )
         logger.debug("force             : %s", args.force)
     elif args.action == "mosquitto":
         logger.debug("mqtt.port         : %i", args.port)
