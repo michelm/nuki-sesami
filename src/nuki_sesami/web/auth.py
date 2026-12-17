@@ -97,10 +97,31 @@ def load_web_auth(cpath: str) -> WebAuthConfig | None:
         err_msg = f"Invalid {WEB_AUTH_FILENAME}: malformed base64 data"
         raise ValueError(err_msg) from err
 
-    scrypt_n = int(data.get("n", SCRYPT_N))
-    scrypt_r = int(data.get("r", SCRYPT_R))
-    scrypt_p = int(data.get("p", SCRYPT_P))
-    if scrypt_n <= 0 or scrypt_r <= 0 or scrypt_p <= 0 or not salt or not password_hash:
+    raw_n = data.get("n", SCRYPT_N)
+    raw_r = data.get("r", SCRYPT_R)
+    raw_p = data.get("p", SCRYPT_P)
+    if (
+        isinstance(raw_n, bool)
+        or isinstance(raw_r, bool)
+        or isinstance(raw_p, bool)
+        or not isinstance(raw_n, int)
+        or not isinstance(raw_r, int)
+        or not isinstance(raw_p, int)
+    ):
+        err_msg = f"Invalid {WEB_AUTH_FILENAME}: scrypt parameters must be integers"
+        raise TypeError(err_msg)
+
+    scrypt_n = raw_n
+    scrypt_r = raw_r
+    scrypt_p = raw_p
+    if (
+        scrypt_n <= 1
+        or (scrypt_n & (scrypt_n - 1)) != 0
+        or scrypt_r <= 0
+        or scrypt_p <= 0
+        or not salt
+        or not password_hash
+    ):
         err_msg = f"Invalid {WEB_AUTH_FILENAME}: invalid scrypt parameters"
         raise ValueError(err_msg)
 

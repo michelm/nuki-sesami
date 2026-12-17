@@ -29,11 +29,61 @@ MAX_SSE_CLIENTS = 20
 SSE_QUEUE_SIZE = 16
 SSE_KEEPALIVE_INTERVAL = 15.0
 DOOR_COMMAND_COOLDOWN = 2.0
+AUTH_MAX_FAILURES = 5
+AUTH_FAILURE_WINDOW = 60.0
+AUTH_MAX_TRACKED_IPS = 1024
 LOOPBACK_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
 
 
 class CommandRateLimitError(Exception):
     """Raised when door commands arrive faster than the configured cooldown."""
+
+
+class AuthRateLimiter:
+    """Tracks failed Basic Auth attempts per client IP within a sliding window."""
+
+    def __init__(
+        self,
+        max_failures: int = AUTH_MAX_FAILURES,
+        window_seconds: float = AUTH_FAILURE_WINDOW,
+        max_tracked_ips: int = AUTH_MAX_TRACKED_IPS,
+    ) -> None:
+        self._max_failures = max_failures
+        self._window = window_seconds
+        self._max_tracked_ips = max_tracked_ips
+        self._failures: dict[str, list[float]] = {}
+
+    def _prune(self, key: str, now: float) -> list[float]:
+        cutoff = now - self._window
+        recent = [ts for ts in self._failures.get(key, ()) if ts > cutoff]
+        if recent:
+            self._failures[key] = recent
+        else:
+            self._failures.pop(key, None)
+        return recent
+
+    def retry_after(self, client_ip: str, now: float | None = None) -> int | None:
+        """Returns seconds to wait if client_ip is rate-limited, else None."""
+        ts = time.monotonic() if now is None else now
+        recent = self._prune(client_ip, ts)
+        if len(recent) < self._max_failures:
+            return None
+        remaining = self._window - (ts - recent[0])
+        return max(1, int(remaining) + 1)
+
+    def record_failure(self, client_ip: str, now: float | None = None) -> None:
+        ts = time.monotonic() if now is None else now
+        recent = self._prune(client_ip, ts)
+        if client_ip not in self._failures and len(self._failures) >= self._max_tracked_ips:
+            for ip in list(self._failures):
+                self._prune(ip, ts)
+            if len(self._failures) >= self._max_tracked_ips:
+                self._failures.pop(next(iter(self._failures)))
+        recent.append(ts)
+        self._failures[client_ip] = recent
+
+    def reset(self, client_ip: str) -> None:
+        self._failures.pop(client_ip, None)
 
 
 class SesamiWebAgent:
@@ -237,6 +287,7 @@ class SesamiWebAgent:
 
 APP_AGENT_KEY: web.AppKey[SesamiWebAgent] = web.AppKey("agent", SesamiWebAgent)
 APP_AUTH_KEY: web.AppKey[WebAuthConfig] = web.AppKey("auth", WebAuthConfig)
+APP_AUTH_LIMITER_KEY: web.AppKey[AuthRateLimiter] = web.AppKey("auth_limiter", AuthRateLimiter)
 APP_KEEPALIVE_KEY: web.AppKey[float] = web.AppKey("keepalive_interval", float)
 APP_HTML_KEY: web.AppKey[str] = web.AppKey("index_html", str)
 APP_MQTT_TASK_KEY: web.AppKey[asyncio.Task[None]] = web.AppKey("mqtt_task", asyncio.Task)
@@ -351,13 +402,35 @@ async def _basic_auth_middleware(
 ) -> web.StreamResponse:
     auth = request.app.get(APP_AUTH_KEY)
     if auth is not None:
-        creds = parse_basic_auth_header(request.headers.get("Authorization"))
-        if creds is None or not await asyncio.to_thread(auth.verify, creds[0], creds[1]):
+        auth_header = request.headers.get("Authorization")
+        if auth_header is None:
             return web.Response(
                 status=401,
                 text="Unauthorized",
                 headers={"WWW-Authenticate": 'Basic realm="Nuki Sesami"'},
             )
+        limiter = request.app.get(APP_AUTH_LIMITER_KEY)
+        client_ip = request.remote or "unknown"
+        if limiter is not None:
+            retry_after = limiter.retry_after(client_ip)
+            if retry_after is not None:
+                request.app[APP_AGENT_KEY].logger.warning("[web] auth rate limit exceeded for %s", client_ip)
+                return web.json_response(
+                    {"error": "too many failed authentication attempts; please wait before retrying"},
+                    status=429,
+                    headers={"Retry-After": str(retry_after)},
+                )
+        creds = parse_basic_auth_header(auth_header)
+        if creds is None or not await asyncio.to_thread(auth.verify, creds[0], creds[1]):
+            if limiter is not None:
+                limiter.record_failure(client_ip)
+            return web.Response(
+                status=401,
+                text="Unauthorized",
+                headers={"WWW-Authenticate": 'Basic realm="Nuki Sesami"'},
+            )
+        if limiter is not None:
+            limiter.reset(client_ip)
     return await handler(request)
 
 
@@ -408,6 +481,9 @@ async def _handle_events(request: web.Request) -> web.StreamResponse:
 
 
 async def _handle_door(request: web.Request) -> web.Response:
+    if request.content_type != "application/json":
+        return web.json_response({"error": "Content-Type must be application/json"}, status=415)
+
     agent = request.app[APP_AGENT_KEY]
     try:
         body = await request.json()
@@ -444,12 +520,18 @@ def create_app(
     *,
     start_mqtt: bool = True,
     keepalive_interval: float = SSE_KEEPALIVE_INTERVAL,
+    auth_max_failures: int = AUTH_MAX_FAILURES,
+    auth_failure_window: float = AUTH_FAILURE_WINDOW,
 ) -> web.Application:
     """Creates and configures the aiohttp web application."""
     app = web.Application(middlewares=[_basic_auth_middleware])
     app[APP_AGENT_KEY] = agent
     if auth is not None:
         app[APP_AUTH_KEY] = auth
+        app[APP_AUTH_LIMITER_KEY] = AuthRateLimiter(
+            max_failures=auth_max_failures,
+            window_seconds=auth_failure_window,
+        )
     app[APP_KEEPALIVE_KEY] = keepalive_interval
     app[APP_HTML_KEY] = _load_index_html()
 

@@ -20,6 +20,7 @@ from nuki_sesami.web.auth import (
 )
 from nuki_sesami.web.server import (
     MAX_SSE_CLIENTS,
+    AuthRateLimiter,
     SesamiWebAgent,
     _apply_mqtt_message,
     _parse_door_request,
@@ -417,3 +418,109 @@ def test_basic_auth_middleware_runs_verify_off_event_loop_thread(tmp_path):
         assert verify_threads[0] != loop_thread
 
     asyncio.run(run_test())
+
+
+@pytest.mark.parametrize("bad_n", [0, 1, 3, 1000, -16])
+def test_load_web_auth_rejects_invalid_scrypt_n(tmp_path, bad_n):
+    record = create_web_auth_record("sesami", "doorpass")
+    record["n"] = bad_n
+    (tmp_path / "web-auth.json").write_text(json.dumps(record))
+
+    with pytest.raises(ValueError, match="invalid scrypt parameters"):
+        load_web_auth(str(tmp_path))
+
+
+def test_load_web_auth_rejects_bool_scrypt_n(tmp_path):
+    record = create_web_auth_record("sesami", "doorpass")
+    record["n"] = True
+    (tmp_path / "web-auth.json").write_text(json.dumps(record))
+
+    with pytest.raises(TypeError, match="scrypt parameters must be integers"):
+        load_web_auth(str(tmp_path))
+
+
+def test_door_endpoint_requires_json_content_type():
+    async def run_test():
+        agent = SesamiWebAgent(MagicMock(), "3807B7EC", "3.0.0", command_cooldown=0.0)
+        mqtt_client = MagicMock()
+        mqtt_client.publish = AsyncMock()
+        agent.activate(mqtt_client)
+        app = create_app(agent, start_mqtt=False)
+
+        async with TestClient(TestServer(app)) as client:
+            resp = await client.post(
+                "/api/door",
+                data='{"door_request_state": 2}',
+                headers={"Content-Type": "text/plain"},
+            )
+            assert resp.status == 415
+            mqtt_client.publish.assert_not_called()
+
+            resp = await client.post(
+                "/api/door",
+                data='{"door_request_state": 2}',
+                headers={"Content-Type": "application/json; charset=utf-8"},
+            )
+            assert resp.status == 202
+            mqtt_client.publish.assert_awaited_once_with("sesami/3807B7EC/request/state", 2)
+
+    asyncio.run(run_test())
+
+
+def test_basic_auth_rate_limiting_blocks_brute_force_and_preserves_initial_prompt(tmp_path):
+    record = create_web_auth_record("sesami", "doorpass")
+    (tmp_path / "web-auth.json").write_text(json.dumps(record))
+    auth = load_web_auth(str(tmp_path))
+    assert auth is not None
+
+    async def run_test():
+        logger = MagicMock()
+        agent = SesamiWebAgent(logger, "3807B7EC", "3.0.0")
+        app = create_app(agent, auth=auth, start_mqtt=False, auth_max_failures=2, auth_failure_window=60.0)
+
+        async with TestClient(TestServer(app)) as client:
+            # Missing Authorization header must not consume failure budget
+            for _ in range(3):
+                resp = await client.get("/api/status")
+                assert resp.status == 401
+
+            # Two failed attempts -> 401
+            bad_headers = _basic_auth_header("sesami", "wrong")
+            assert (await client.get("/api/status", headers=bad_headers)).status == 401
+            assert (await client.get("/api/status", headers=bad_headers)).status == 401
+
+            # Third attempt -> 429 before invoking scrypt verify
+            with patch.object(WebAuthConfig, "verify") as mock_verify:
+                resp = await client.get("/api/status", headers=bad_headers)
+                assert resp.status == 429
+                assert int(resp.headers["Retry-After"]) >= 1
+                mock_verify.assert_not_called()
+
+        logger.warning.assert_called()
+
+    asyncio.run(run_test())
+
+
+def test_auth_rate_limiter_window_expiry_reset_and_ip_cap():
+    limiter = AuthRateLimiter(max_failures=2, window_seconds=10.0, max_tracked_ips=2)
+
+    limiter.record_failure("10.0.0.1", now=100.0)
+    assert limiter.retry_after("10.0.0.1", now=101.0) is None
+    limiter.record_failure("10.0.0.1", now=102.0)
+    assert limiter.retry_after("10.0.0.1", now=103.0) is not None
+
+    # Expires after window passes
+    assert limiter.retry_after("10.0.0.1", now=111.0) is None
+
+    # Reset clears failures immediately
+    limiter.record_failure("10.0.0.2", now=200.0)
+    limiter.record_failure("10.0.0.2", now=201.0)
+    assert limiter.retry_after("10.0.0.2", now=202.0) is not None
+    limiter.reset("10.0.0.2")
+    assert limiter.retry_after("10.0.0.2", now=202.0) is None
+
+    # Caps tracked IPs
+    limiter.record_failure("10.0.0.10", now=300.0)
+    limiter.record_failure("10.0.0.11", now=300.0)
+    limiter.record_failure("10.0.0.12", now=300.0)
+    assert len(limiter._failures) == 2
