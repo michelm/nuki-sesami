@@ -370,3 +370,19 @@ def test_web_build_parser(capsys):
         parser.parse_args(["--version"])
     assert exc_info.value.code == 0
     assert capsys.readouterr().out.strip() == "3.0.0"
+
+
+def test_index_html_handles_terminal_sse_close():
+    async def run_test():
+        agent = SesamiWebAgent(MagicMock(), "3807B7EC", "3.0.0")
+        app = create_app(agent, start_mqtt=False)
+        async with TestClient(TestServer(app)) as client:
+            resp = await client.get("/")
+            assert resp.status == 200
+            html = await resp.text()
+            assert "EventSource.CLOSED" in html
+            assert "Disconnected" in html
+            assert "handleStreamClosed" in html
+            assert "scheduleReconnect" in html
+
+    asyncio.run(run_test())

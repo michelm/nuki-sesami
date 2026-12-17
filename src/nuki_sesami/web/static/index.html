@@ -291,27 +291,39 @@
       };
 
       let currentStatus = null;
-      let sseConnected = false;
+      let sseState = "connecting";
+      let sseSource = null;
+      let reconnectTimer = null;
+      let retryDelayMs = 3000;
+      const MAX_RETRY_DELAY_MS = 30000;
       let busy = false;
+      let connectionFeedbackActive = false;
 
       function formatLabel(name) {
         if (!name) return "Unknown";
         return String(name).replace(/_/g, " ");
       }
 
-      function setFeedback(text, kind = "") {
+      function setFeedback(text, kind = "", isConnectionMsg = false) {
+        connectionFeedbackActive = isConnectionMsg && Boolean(text);
         els.feedback.textContent = text;
         els.feedback.className = kind ? `feedback ${kind}` : "feedback";
       }
 
       function render() {
         const mqttOk = Boolean(currentStatus && currentStatus.connected);
-        const online = sseConnected && mqttOk;
+        const online = sseState === "connected" && mqttOk;
 
         if (online) {
           els.connBadge.className = "conn-badge ok";
           els.connText.textContent = "Connected";
-        } else if (!sseConnected) {
+        } else if (sseState === "closed") {
+          els.connBadge.className = "conn-badge err";
+          els.connText.textContent = "Disconnected";
+        } else if (sseState === "connecting") {
+          els.connBadge.className = "conn-badge warn";
+          els.connText.textContent = "Connecting";
+        } else if (sseState !== "connected") {
           els.connBadge.className = "conn-badge warn";
           els.connText.textContent = "Reconnecting";
         } else {
@@ -388,24 +400,84 @@
         }
       });
 
+      function scheduleReconnect() {
+        if (reconnectTimer !== null) return;
+        const delay = retryDelayMs;
+        retryDelayMs = Math.min(retryDelayMs * 2, MAX_RETRY_DELAY_MS);
+        reconnectTimer = setTimeout(() => {
+          reconnectTimer = null;
+          connectEvents();
+        }, delay);
+      }
+
+      async function handleStreamClosed() {
+        try {
+          const resp = await fetch("/api/status", { cache: "no-store" });
+          if (resp.status === 401) {
+            setFeedback("Authentication required — reload the page to sign in", "err", true);
+            return;
+          }
+          if (resp.ok) {
+            currentStatus = await resp.json().catch(() => currentStatus);
+            render();
+            setFeedback("Live stream unavailable — retrying...", "err", true);
+          } else {
+            setFeedback(`Server error (${resp.status}) — retrying...`, "err", true);
+          }
+        } catch (_err) {
+          setFeedback("Connection lost — retrying...", "err", true);
+        }
+        scheduleReconnect();
+      }
+
+      function markConnected() {
+        retryDelayMs = 3000;
+        if (reconnectTimer !== null) {
+          clearTimeout(reconnectTimer);
+          reconnectTimer = null;
+        }
+        sseState = "connected";
+        if (connectionFeedbackActive) {
+          setFeedback("");
+        }
+        render();
+      }
+
       function connectEvents() {
+        if (sseSource !== null) {
+          sseSource.close();
+          sseSource = null;
+        }
+        sseState = currentStatus ? "reconnecting" : "connecting";
+        render();
+
         const es = new EventSource("/api/events");
+        sseSource = es;
         es.onopen = () => {
-          sseConnected = true;
-          render();
+          if (es !== sseSource) return;
+          markConnected();
         };
         es.addEventListener("status", (ev) => {
+          if (es !== sseSource) return;
           try {
             currentStatus = JSON.parse(ev.data);
-            sseConnected = true;
-            render();
+            markConnected();
           } catch (_err) {
             // Ignore malformed event payloads
           }
         });
         es.onerror = () => {
-          sseConnected = false;
-          render();
+          if (es !== sseSource) return;
+          if (es.readyState === EventSource.CLOSED) {
+            es.close();
+            sseSource = null;
+            sseState = "closed";
+            render();
+            handleStreamClosed();
+          } else {
+            sseState = "reconnecting";
+            render();
+          }
         };
       }
 
