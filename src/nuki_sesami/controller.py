@@ -71,7 +71,7 @@ def main():
     parser = argparse.ArgumentParser(
         prog="nuki-sesami",
         description="Open and close an electric door equipped with a Nuki 3.0 pro smart lock",
-        epilog="Balrog: you shall not pass!",
+        epilog="Open, Sesami! — the gatekeeper between your Nuki lock and electric door.",
         formatter_class=argparse.ArgumentDefaultsHelpFormatter,
     )
 

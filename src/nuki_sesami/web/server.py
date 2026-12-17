@@ -483,6 +483,7 @@ def main() -> None:
     parser = argparse.ArgumentParser(
         prog="nuki-sesami-web",
         description="Web user interface for controlling and monitoring the Nuki Sesami electric door",
+        epilog="Open, Sesami! — monitor and trigger the door from any browser.",
         formatter_class=argparse.ArgumentDefaultsHelpFormatter,
     )
     parser.add_argument(

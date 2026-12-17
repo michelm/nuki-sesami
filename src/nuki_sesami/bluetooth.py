@@ -359,7 +359,7 @@ def main():
     parser = argparse.ArgumentParser(
         prog="nuki-sesami-bluez",
         description="Receives door commands from smartphones via bluetooth and forwards these to nuki-sesami",
-        epilog="Balrog: you shall not pass!",
+        epilog="Short-range Sesami — relaying Bluetooth knocks from paired smartphones.",
         formatter_class=argparse.ArgumentDefaultsHelpFormatter,
     )
     parser.add_argument(

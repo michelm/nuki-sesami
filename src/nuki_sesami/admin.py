@@ -612,9 +612,7 @@ def build_parser(version: str) -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="nuki-sesami-admin",
         description="Setup, inspect, or remove nuki-sesami configuration and systemd services",
-        epilog="""The way is shut.
-        It was made by those who are Dead, and the Dead keep it, until the time comes.
-        The way is shut.""",
+        epilog="The locksmith — forging configs, Mosquitto setup, and systemd services.",
         formatter_class=argparse.ArgumentDefaultsHelpFormatter,
     )
 

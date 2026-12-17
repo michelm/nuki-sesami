@@ -93,7 +93,7 @@ def build_parser(version: str) -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="nuki-sesami-bluetest",
         description="bluetooth test client that mimics the behavior of a nuki-sesami smartphone app",
-        epilog="You never know if the cat is in or not",
+        epilog="Knock, knock — test the Bluetooth doorway without a smartphone.",
         formatter_class=argparse.ArgumentDefaultsHelpFormatter,
     )
     parser.add_argument(
