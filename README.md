@@ -35,7 +35,7 @@ Communication between `nuki-sesami` services and the _Nuki 3.0 Pro_ smart lock u
 - [Waveshare RPi Relay Board](https://www.waveshare.com/wiki/RPi_Relay_Board)
 - MQTT broker ([Mosquitto](https://mosquitto.org/)), typically running on the same Raspberry Pi
 - Pushbutton connected to the Raspberry Pi / relay board
-- *(Optional)* Any modern desktop/mobile browser for `nuki-sesami-web`, or an Android (**v11+**) smartphone with the [_Nuki Sesami_ app](https://github.com/michelm/nuki-sesami-app)
+- *(Optional)* Any modern desktop/mobile browser for `nuki-sesami-web`, or an Android (**10+**, **12+** recommended for Bluetooth) smartphone with the [_Nuki Sesami_ app](https://github.com/michelm/nuki-sesami-app)
 
 ## Hardware Setup
 
