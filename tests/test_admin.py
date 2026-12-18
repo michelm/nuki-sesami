@@ -215,6 +215,8 @@ def test_systemd_service_create_creates_and_installs():
     assert "User=pi\n" in captured["content"]
     assert "Group=pi\n" in captured["content"]
     assert "SupplementaryGroups=gpio\n" in captured["content"]
+    assert "RuntimeDirectory=nuki-sesami\n" in captured["content"]
+    assert "WorkingDirectory=/run/nuki-sesami\n" in captured["content"]
     assert "NoNewPrivileges=true\n" in captured["content"]
     assert "PrivateTmp=true\n" in captured["content"]
     assert "After=network.target mosquitto.service\n" in captured["content"]
@@ -257,6 +259,8 @@ def test_systemd_service_create_bluez_orders_after_bluetooth_and_quotes_spaces()
     assert "User=pi\n" in captured["content"]
     assert "Group=pi\n" in captured["content"]
     assert "SupplementaryGroups=bluetooth\n" in captured["content"]
+    assert "RuntimeDirectory=" not in captured["content"]
+    assert "WorkingDirectory=" not in captured["content"]
     assert 'ExecStart="/opt/my venv/bin/nuki-sesami-bluez" -c "/opt/my config/nuki-sesami"' in captured["content"]
 
 
@@ -285,6 +289,8 @@ def test_systemd_service_create_web_has_no_supplementary_groups():
     assert "User=webuser\n" in captured["content"]
     assert "Group=webgrp\n" in captured["content"]
     assert "SupplementaryGroups=" not in captured["content"]
+    assert "RuntimeDirectory=" not in captured["content"]
+    assert "WorkingDirectory=" not in captured["content"]
     assert "NoNewPrivileges=true\n" in captured["content"]
     assert "PrivateTmp=true\n" in captured["content"]
 

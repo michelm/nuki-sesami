@@ -84,7 +84,7 @@ StartLimitIntervalSec=0
 Type=simple
 User={user}
 Group={group}
-{supplementary_groups_line}Restart=always
+{extra_service_lines}Restart=always
 RestartSec=1
 ExecStart={prog} -c {cpath}
 StandardError=journal
@@ -103,6 +103,8 @@ SYSTEMD_UNITS = {
         "after": "network.target mosquitto.service",
         "wants": "network.target",
         "supplementary_groups": "gpio",
+        "runtime_directory": "nuki-sesami",
+        "working_directory": "/run/nuki-sesami",
     },
     "nuki-sesami-bluez": {
         "description": "Receives commands from Smartphones and forwards them to nuki-sesami",
@@ -512,8 +514,14 @@ def systemd_service_create(
     dst = f"{SYSTEMD_UNIT_DIR}/{name}.service"
     systemctl = ["systemctl"] if os.geteuid() == 0 else ["sudo", "systemctl"]
     unit = SYSTEMD_UNITS[name]
-    supp_groups = unit["supplementary_groups"]
-    supplementary_groups_line = f"SupplementaryGroups={supp_groups}\n" if supp_groups else ""
+    extra_lines: list[str] = []
+    if supp_groups := unit.get("supplementary_groups"):
+        extra_lines.append(f"SupplementaryGroups={supp_groups}")
+    if runtime_dir := unit.get("runtime_directory"):
+        extra_lines.append(f"RuntimeDirectory={runtime_dir}")
+    if working_dir := unit.get("working_directory"):
+        extra_lines.append(f"WorkingDirectory={working_dir}")
+    extra_service_lines = "".join(f"{line}\n" for line in extra_lines)
 
     content = SYSTEMD_TEMPLATE.format(
         description=unit["description"],
@@ -521,7 +529,7 @@ def systemd_service_create(
         wants=unit["wants"],
         user=user,
         group=group,
-        supplementary_groups_line=supplementary_groups_line,
+        extra_service_lines=extra_service_lines,
         prog=_systemd_quote(prog),
         cpath=_systemd_quote(resolved_cpath),
     )
