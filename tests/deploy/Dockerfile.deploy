@@ -1,0 +1,29 @@
+ARG BASE_IMAGE=docker.io/library/debian:bookworm
+FROM ${BASE_IMAGE}
+
+ENV DEBIAN_FRONTEND=noninteractive
+
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    ca-certificates \
+    curl \
+    mosquitto \
+    mosquitto-clients \
+    python3 \
+    python3-pip \
+    python3-venv \
+    sudo \
+    systemd \
+    && rm -rf /var/lib/apt/lists/*
+
+# Mirror Raspberry Pi OS user/groups expected by nuki-sesami-admin
+RUN groupadd -f gpio \
+    && groupadd -f bluetooth \
+    && useradd -m -s /bin/bash -G sudo,gpio,bluetooth pi \
+    && echo "pi ALL=(ALL) NOPASSWD:ALL" > /etc/sudoers.d/pi \
+    && chmod 0440 /etc/sudoers.d/pi
+
+COPY tests/deploy/verify_deploy.sh /usr/local/bin/verify_deploy.sh
+RUN chmod +x /usr/local/bin/verify_deploy.sh
+
+USER pi
+WORKDIR /home/pi
