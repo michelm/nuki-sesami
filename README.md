@@ -135,21 +135,37 @@ What this does:
 
 ### 5. Pair Bluetooth smartphones *(optional)*
 
-Skip this step if you only use the Nuki app, pushbutton, or Web UI. Otherwise, pair each smartphone running the _Nuki Sesami_ Android app with the Raspberry Pi:
+Skip this step if you do not use Bluetooth (for example, if you only use the Nuki app, pushbutton, Web UI, or the _Nuki Sesami_ Android app over MQTT). Otherwise, pair each smartphone that will connect via Bluetooth with the Raspberry Pi by making the Pi discoverable and initiating the pairing request from the smartphone:
 
-1. Verify Bluetooth is running: `sudo systemctl status --no-pager bluetooth.service`
-2. Pair and trust the smartphone:
+1. Verify Bluetooth is running on the Raspberry Pi:
+   ```bash
+   sudo systemctl status --no-pager bluetooth.service
+   ```
+2. Start `bluetoothctl` on the Raspberry Pi, note the Pi's Bluetooth MAC address, and make it discoverable and ready to accept pairing requests:
    ```bash
    sudo bluetoothctl
+   list              # note the Raspberry Pi's Bluetooth MAC address (and hostname)
    power on
-   scan on
-   # wait until the smartphone's Bluetooth address appears
-   scan off
-   pair <smartphone-bluetooth-address>
+   agent on
+   default-agent
+   pairable on
+   discoverable on
+   ```
+   *(By default, `discoverable on` stays active for 3 minutes; re-run it if it times out before pairing.)*
+3. On the smartphone, open **Settings** > **Connected devices** > **Pair new device** (or **Settings** > **Bluetooth**), look up the Raspberry Pi by its Bluetooth MAC address (or hostname) in the list of available devices, and tap it to initiate the pairing request.
+4. Accept the pairing request on both devices:
+   - Confirm the passkey and tap **Pair** on the smartphone.
+   - Enter `yes` in `bluetoothctl` on the Raspberry Pi to confirm the passkey (and `yes` again if prompted to authorize the service).
+5. In `bluetoothctl`, trust the smartphone so it can reconnect automatically (its address is shown in the pairing output, or via `devices Paired`), and disable discoverable mode once all smartphones are paired:
+   ```bash
    trust <smartphone-bluetooth-address>
+   # repeat steps 3–5 for any additional smartphones
+   discoverable off
+   pairable off
+   quit
    ```
 
-Repeat for all smartphones that need Bluetooth access.
+In the _Nuki Sesami_ Android app settings, select Bluetooth and configure the Raspberry Pi's Bluetooth MAC address and RFCOMM channel (default `4`).
 
 ## Upgrading
 
