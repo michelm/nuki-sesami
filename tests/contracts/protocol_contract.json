@@ -1,0 +1,109 @@
+{
+  "contract_version": "1.0.0",
+  "mqtt_topics": {
+    "nuki_state": "nuki/{devid}/state",
+    "nuki_doorsensor": "nuki/{devid}/doorsensorState",
+    "nuki_lock_action": "nuki/{devid}/lockAction",
+    "nuki_lock_action_event": "nuki/{devid}/lockActionEvent",
+    "sesami_request_state": "sesami/{devid}/request/state",
+    "sesami_state": "sesami/{devid}/state",
+    "sesami_mode": "sesami/{devid}/mode",
+    "sesami_version": "sesami/{devid}/version",
+    "sesami_relay_opendoor": "sesami/{devid}/relay/opendoor",
+    "sesami_relay_openhold": "sesami/{devid}/relay/openhold",
+    "sesami_relay_openclose": "sesami/{devid}/relay/openclose"
+  },
+  "enums": {
+    "door_state": {
+      "closed": 0,
+      "opened": 1,
+      "openhold": 2
+    },
+    "door_mode": {
+      "openclose": 0,
+      "openhold": 1
+    },
+    "door_request_state": {
+      "none": 0,
+      "close": 1,
+      "open": 2,
+      "openhold": 3
+    },
+    "nuki_lock_state": {
+      "uncalibrated": 0,
+      "locked": 1,
+      "unlocking": 2,
+      "unlocked": 3,
+      "locking": 4,
+      "unlatched": 5,
+      "unlocked2": 6,
+      "unlatching": 7,
+      "boot_run": 253,
+      "motor_blocked": 254,
+      "undefined": 255
+    },
+    "nuki_doorsensor_state": {
+      "deactivated": 1,
+      "door_closed": 2,
+      "door_opened": 3,
+      "door_state_unknown": 4,
+      "calibrating": 5,
+      "uncalibrated": 16,
+      "tampered": 240,
+      "unknown": 255
+    },
+    "nuki_lock_action": {
+      "unlock": 1,
+      "lock": 2,
+      "unlatch": 3,
+      "lock_and_go1": 4,
+      "lock_and_go2": 5,
+      "full_lock": 6,
+      "fob": 80,
+      "button": 90
+    },
+    "nuki_lock_trigger": {
+      "system_bluetooth": 0,
+      "reserved": 1,
+      "button": 2,
+      "automatic": 3,
+      "autolock": 6,
+      "homekit": 171,
+      "mqtt": 172
+    }
+  },
+  "bluetooth_jsonrpc": {
+    "default_channel": 4,
+    "status_notification": {
+      "jsonrpc": "2.0",
+      "method": "status",
+      "params": {
+        "nuki": {
+          "lock": 1,
+          "doorsensor": 2
+        },
+        "door": {
+          "state": 0,
+          "mode": 0
+        },
+        "relay": {
+          "openclose": true,
+          "openhold": false,
+          "opendoor": false
+        },
+        "version": "3.0.1"
+      }
+    },
+    "set_request": {
+      "jsonrpc": "2.0",
+      "method": "set",
+      "params": {
+        "door_request_state": 2
+      }
+    },
+    "alive_request": {
+      "jsonrpc": "2.0",
+      "method": "alive"
+    }
+  }
+}

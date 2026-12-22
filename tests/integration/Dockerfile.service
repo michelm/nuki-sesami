@@ -1,0 +1,16 @@
+FROM docker.io/library/python:3.11-slim
+
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1 \
+    GPIOZERO_PIN_FACTORY=mock
+
+WORKDIR /app
+COPY pyproject.toml README.md /app/
+COPY src /app/src
+RUN pip install --no-cache-dir ".[web]"
+
+COPY tests/integration/nuki_simulator.py /app/nuki_simulator.py
+COPY tests/integration/entrypoint.sh /app/entrypoint.sh
+RUN chmod +x /app/entrypoint.sh
+
+ENTRYPOINT ["/app/entrypoint.sh"]

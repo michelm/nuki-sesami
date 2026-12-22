@@ -1,0 +1,70 @@
+services:
+  mosquitto:
+    image: docker.io/library/eclipse-mosquitto:2
+    network_mode: host
+    volumes:
+      - ./mosquitto.conf:/mosquitto/config/mosquitto.conf:ro
+    entrypoint:
+      - /bin/sh
+      - -c
+      - |
+        mosquitto_passwd -c -b /mosquitto/config/passwords nuki nuki-test-pass
+        mosquitto_passwd -b /mosquitto/config/passwords sesami sesami-test-pass
+        mosquitto_passwd -b /mosquitto/config/passwords android android-test-pass
+        chown mosquitto:mosquitto /mosquitto/config/passwords
+        chmod 0600 /mosquitto/config/passwords
+        exec mosquitto -c /mosquitto/config/mosquitto.conf
+
+  nuki-sim:
+    image: localhost/nuki-sesami-integration:latest
+    build:
+      context: ../..
+      dockerfile: tests/integration/Dockerfile.service
+    network_mode: host
+    command: ["simulator"]
+    environment:
+      MQTT_HOST: 127.0.0.1
+      MQTT_PORT: "11883"
+      MQTT_USER: nuki
+      MQTT_PASS: nuki-test-pass
+      NUKI_DEVICE_ID: "3807B7EC"
+      NUKI_SIM_STEP_DELAY: "${NUKI_SIM_STEP_DELAY:-0.25}"
+      NUKI_SIM_DOOR_CLOSE_DELAY: "${NUKI_SIM_DOOR_CLOSE_DELAY:-0.25}"
+    depends_on:
+      - mosquitto
+
+  nuki-sesami:
+    image: localhost/nuki-sesami-integration:latest
+    network_mode: host
+    command: ["controller"]
+    environment:
+      GPIOZERO_PIN_FACTORY: mock
+      MQTT_HOST: 127.0.0.1
+      MQTT_PORT: "11883"
+      MQTT_USER: sesami
+      NUKI_SESAMI_PASSWORD: sesami-test-pass
+      NUKI_SESAMI_WEB_PASSWORD: web-test-pass
+      NUKI_DEVICE_ID: "3807B7EC"
+      DOOR_OPEN_TIME: "${DOOR_OPEN_TIME:-3}"
+      DOOR_CLOSE_TIME: "${DOOR_CLOSE_TIME:-2}"
+      LOCK_UNLATCH_TIME: "${LOCK_UNLATCH_TIME:-2}"
+    depends_on:
+      - mosquitto
+
+  nuki-sesami-web:
+    image: localhost/nuki-sesami-integration:latest
+    network_mode: host
+    command: ["web"]
+    environment:
+      MQTT_HOST: 127.0.0.1
+      MQTT_PORT: "11883"
+      MQTT_USER: sesami
+      NUKI_SESAMI_PASSWORD: sesami-test-pass
+      NUKI_SESAMI_WEB_PASSWORD: web-test-pass
+      NUKI_DEVICE_ID: "3807B7EC"
+      WEB_HOST: 127.0.0.1
+      WEB_PORT: "18080"
+      WEB_USERNAME: admin
+    depends_on:
+      - mosquitto
+      - nuki-sesami
