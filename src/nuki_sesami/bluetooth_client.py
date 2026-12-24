@@ -6,9 +6,12 @@ import logging
 import os
 import socket
 import sys
+import time
 
 from nuki_sesami.state import DoorRequestState
 from nuki_sesami.util import get_logger
+
+STATUS_TIMEOUT_SECONDS = 15.0
 
 
 async def send_door_request(
@@ -33,12 +36,64 @@ async def send_requests(writer: asyncio.StreamWriter, logger: logging.Logger, ad
         await asyncio.sleep(20)
 
 
+def _is_valid_status_message(line: str) -> bool:
+    """Return True if *line* is a valid JSON-RPC 2.0 status notification."""
+    try:
+        msg = json.loads(line)
+    except json.JSONDecodeError:
+        return False
+
+    if not isinstance(msg, dict) or msg.get("method") != "status":
+        return False
+
+    params = msg.get("params")
+    if not isinstance(params, dict):
+        return False
+
+    return (
+        isinstance(params.get("door"), dict)
+        and isinstance(params.get("nuki"), dict)
+        and isinstance(params.get("relay"), dict)
+        and isinstance(params.get("version"), str)
+    )
+
+
 async def receive_status(
-    reader: asyncio.StreamReader, logger: logging.Logger, addr: str, channel: int, maxrecv: int
+    reader: asyncio.StreamReader,
+    logger: logging.Logger,
+    addr: str,
+    channel: int,
+    maxrecv: int,
+    status_timeout: float = STATUS_TIMEOUT_SECONDS,
 ) -> None:
     c = 0
+    last_status_time = time.monotonic()
     while (maxrecv <= 0) or (c < maxrecv):
-        data = await reader.readline()
+        if status_timeout > 0:
+            remaining = status_timeout - (time.monotonic() - last_status_time)
+            if remaining <= 0:
+                logger.warning(
+                    "recv[%s, ch=%i] status timeout after %.1fs (no status received)",
+                    addr,
+                    channel,
+                    status_timeout,
+                )
+                err_msg = "Bluetooth status timeout (no status received)"
+                raise TimeoutError(err_msg)
+            try:
+                data = await asyncio.wait_for(reader.readline(), timeout=remaining)
+            except TimeoutError:
+                logger.warning(
+                    "recv[%s, ch=%i] status timeout after %.1fs (no status received)",
+                    addr,
+                    channel,
+                    status_timeout,
+                )
+                err_msg = "Bluetooth status timeout (no status received)"
+                raise TimeoutError(err_msg) from None
+        else:
+            data = await reader.readline()
+
         if not data:
             break
         try:
@@ -48,12 +103,22 @@ async def receive_status(
             continue
         if not line:
             continue
+        if not _is_valid_status_message(line):
+            logger.warning("recv[%s, ch=%i] ignoring unsupported or incomplete message: %s", addr, channel, line)
+            continue
+        last_status_time = time.monotonic()
         logger.info("recv[%s, ch=%i] status(%s)", addr, channel, line)
         c += 1
 
 
 async def sesami_bluetooth_client(
-    logger: logging.Logger, addr: str, channel: int, request: int | None, test_requests: bool, maxrecv: int
+    logger: logging.Logger,
+    addr: str,
+    channel: int,
+    request: int | None,
+    test_requests: bool,
+    maxrecv: int,
+    status_timeout: float = STATUS_TIMEOUT_SECONDS,
 ) -> None:
     sock = socket.socket(socket.AF_BLUETOOTH, socket.SOCK_STREAM, socket.BTPROTO_RFCOMM)
     try:
@@ -73,7 +138,7 @@ async def sesami_bluetooth_client(
             tasks.add(task)
             task.add_done_callback(tasks.discard)
 
-        await receive_status(reader, logger, addr, channel, maxrecv)
+        await receive_status(reader, logger, addr, channel, maxrecv, status_timeout=status_timeout)
     finally:
         for task in list(tasks):
             task.cancel()
@@ -150,6 +215,9 @@ def main() -> None:
         )
     except KeyboardInterrupt:
         logger.info("program terminated; keyboard interrupt")
+    except TimeoutError as err:
+        logger.error("%s", err)
+        sys.exit(1)
     except Exception:
         logger.exception("unhandled exception; exiting")
         sys.exit(1)
