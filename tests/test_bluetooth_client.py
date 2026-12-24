@@ -5,6 +5,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 
 from nuki_sesami.bluetooth_client import (
+    STATUS_TIMEOUT_SECONDS,
     build_parser,
     main,
     receive_status,
@@ -13,6 +14,26 @@ from nuki_sesami.bluetooth_client import (
     sesami_bluetooth_client,
 )
 from nuki_sesami.state import DoorRequestState
+
+
+def _status_line(version: str = "3.0.1", door_state: int = 0) -> str:
+    return json.dumps(
+        {
+            "jsonrpc": "2.0",
+            "method": "status",
+            "params": {
+                "nuki": {"lock": 1, "doorsensor": 2},
+                "door": {"state": door_state, "mode": 0},
+                "relay": {"openclose": True, "openhold": False, "opendoor": False},
+                "version": version,
+            },
+        },
+        ensure_ascii=False,
+    )
+
+
+def _status_bytes(version: str = "3.0.1", door_state: int = 0) -> bytes:
+    return (_status_line(version=version, door_state=door_state) + "\n").encode("utf-8")
 
 
 def test_send_door_request_writes_jsonrpc_message():
@@ -45,21 +66,24 @@ def test_send_door_request_rejects_none():
 
 
 def test_receive_status_respects_maxrecv():
+    line1 = _status_line("3.0.1", 0)
     reader = MagicMock()
-    reader.readline = AsyncMock(side_effect=[b'{"status": 1}\n', b'{"status": 2}\n', b'{"status": 3}\n'])
+    reader.readline = AsyncMock(
+        side_effect=[_status_bytes("3.0.1", 0), _status_bytes("3.0.1", 1), _status_bytes("3.0.1", 2)]
+    )
     logger = MagicMock()
 
     asyncio.run(receive_status(reader, logger, "AA:BB:CC:DD:EE:FF", 4, maxrecv=2))
 
     assert reader.readline.await_count == 2
     assert logger.info.call_count == 2
-    logger.info.assert_any_call("recv[%s, ch=%i] status(%s)", "AA:BB:CC:DD:EE:FF", 4, '{"status": 1}')
+    logger.info.assert_any_call("recv[%s, ch=%i] status(%s)", "AA:BB:CC:DD:EE:FF", 4, line1)
 
 
 @pytest.mark.parametrize("maxrecv", [0, -1])
 def test_receive_status_stops_on_eof_with_non_positive_maxrecv(maxrecv):
     reader = MagicMock()
-    reader.readline = AsyncMock(side_effect=[b'{"status": 1}\n', b'{"status": 2}\n', b""])
+    reader.readline = AsyncMock(side_effect=[_status_bytes("3.0.1", 0), _status_bytes("3.0.1", 1), b""])
     logger = MagicMock()
 
     asyncio.run(receive_status(reader, logger, "AA:BB:CC:DD:EE:FF", 4, maxrecv=maxrecv))
@@ -71,20 +95,90 @@ def test_receive_status_stops_on_eof_with_non_positive_maxrecv(maxrecv):
 def test_receive_status_frames_chunked_and_coalesced_lines_with_stream_reader():
     async def run_test():
         reader = asyncio.StreamReader()
-        msg1 = '{"status": "café"}\n'.encode()
+        line1 = _status_line("3.1.0-café", 0)
+        line2 = _status_line("3.1.0", 2)
+        msg1 = (line1 + "\n").encode("utf-8")
         split_at = msg1.index(b"\xc3") + 1
-        # Feed split multi-byte UTF-8, invalid UTF-8 line, and two coalesced lines
+        # Feed split multi-byte UTF-8, invalid UTF-8 line, malformed/non-status frames, and two coalesced lines
         reader.feed_data(msg1[:split_at])
-        reader.feed_data(msg1[split_at:] + b"\xff\xfe\n" + b'{"status": 2}\n{"status": 3}\n')
+        reader.feed_data(
+            msg1[split_at:]
+            + b"\xff\xfe\n"
+            + b"{not-json\n"
+            + b'{"jsonrpc": "2.0", "method": "unknown"}\n'
+            + (line2 + "\n").encode("utf-8")
+            + _status_bytes("3.1.0", 1)
+        )
         reader.feed_eof()
 
         logger = MagicMock()
         await receive_status(reader, logger, "AA:BB:CC:DD:EE:FF", 4, maxrecv=2)
 
         assert logger.info.call_count == 2
-        logger.info.assert_any_call("recv[%s, ch=%i] status(%s)", "AA:BB:CC:DD:EE:FF", 4, '{"status": "café"}')
-        logger.info.assert_any_call("recv[%s, ch=%i] status(%s)", "AA:BB:CC:DD:EE:FF", 4, '{"status": 2}')
+        logger.info.assert_any_call("recv[%s, ch=%i] status(%s)", "AA:BB:CC:DD:EE:FF", 4, line1)
+        logger.info.assert_any_call("recv[%s, ch=%i] status(%s)", "AA:BB:CC:DD:EE:FF", 4, line2)
+        assert logger.warning.call_count == 3
+
+    asyncio.run(run_test())
+
+
+def test_receive_status_times_out_when_no_valid_status_arrives():
+    async def run_test():
+        reader = asyncio.StreamReader()
+        logger = MagicMock()
+
+        with pytest.raises(TimeoutError, match="status timeout"):
+            await receive_status(reader, logger, "AA:BB:CC:DD:EE:FF", 4, maxrecv=0, status_timeout=0.05)
+
         logger.warning.assert_called_once()
+
+    assert STATUS_TIMEOUT_SECONDS == 15.0
+    asyncio.run(run_test())
+
+
+def test_receive_status_stays_alive_on_periodic_valid_status_then_times_out():
+    async def run_test():
+        reader = asyncio.StreamReader()
+        logger = MagicMock()
+
+        async def feeder():
+            for i in range(4):
+                await asyncio.sleep(0.03)
+                reader.feed_data(_status_bytes("3.0.2", i % 3))
+
+        feeder_task = asyncio.create_task(feeder())
+        try:
+            with pytest.raises(TimeoutError, match="status timeout"):
+                await receive_status(reader, logger, "AA:BB:CC:DD:EE:FF", 4, maxrecv=0, status_timeout=0.08)
+        finally:
+            await feeder_task
+
+        assert logger.info.call_count == 4
+        logger.warning.assert_called_once()
+
+    asyncio.run(run_test())
+
+
+def test_receive_status_invalid_frames_do_not_reset_stale_timeout():
+    async def run_test():
+        reader = asyncio.StreamReader()
+        logger = MagicMock()
+
+        async def noise_feeder():
+            for _ in range(5):
+                await asyncio.sleep(0.02)
+                reader.feed_data(b'{"jsonrpc": "2.0", "method": "unknown"}\n')
+
+        feeder_task = asyncio.create_task(noise_feeder())
+        try:
+            with pytest.raises(TimeoutError, match="status timeout"):
+                await receive_status(reader, logger, "AA:BB:CC:DD:EE:FF", 4, maxrecv=0, status_timeout=0.06)
+        finally:
+            feeder_task.cancel()
+            await asyncio.gather(feeder_task, return_exceptions=True)
+
+        assert logger.info.call_count == 0
+        assert logger.warning.call_count >= 1
 
     asyncio.run(run_test())
 
@@ -116,7 +210,7 @@ def test_sesami_bluetooth_client_sends_request_and_cleans_up():
 
     async def fake_readline():
         await asyncio.sleep(0)
-        return b'{"status": 1}\n'
+        return _status_bytes("3.0.1", 0)
 
     reader.readline = AsyncMock(side_effect=fake_readline)
     writer = MagicMock()
@@ -153,7 +247,7 @@ def test_sesami_bluetooth_client_cancels_test_requests_task_on_exit():
 
     async def fake_readline():
         await asyncio.sleep(0)
-        return b'{"status": 1}\n'
+        return _status_bytes("3.0.1", 0)
 
     reader.readline = AsyncMock(side_effect=fake_readline)
     writer = MagicMock()
@@ -189,7 +283,7 @@ def test_sesami_bluetooth_client_cancels_test_requests_task_on_exit():
 def test_sesami_bluetooth_client_maxrecv_zero_receives_until_eof():
     logger = MagicMock()
     reader = MagicMock()
-    reader.readline = AsyncMock(side_effect=[b'{"status": 1}\n', b'{"status": 2}\n', b""])
+    reader.readline = AsyncMock(side_effect=[_status_bytes("3.0.1", 0), _status_bytes("3.0.1", 1), b""])
     writer = MagicMock()
     writer.drain = AsyncMock()
     writer.wait_closed = AsyncMock()
@@ -214,6 +308,38 @@ def test_sesami_bluetooth_client_maxrecv_zero_receives_until_eof():
     assert reader.readline.await_count == 3
     writer.close.assert_called_once()
     writer.wait_closed.assert_awaited_once()
+
+
+def test_sesami_bluetooth_client_closes_on_status_timeout():
+    async def run_test():
+        logger = MagicMock()
+        reader = asyncio.StreamReader()
+        writer = MagicMock()
+        writer.drain = AsyncMock()
+        writer.wait_closed = AsyncMock()
+
+        with (
+            patch("nuki_sesami.bluetooth_client.socket"),
+            patch(
+                "nuki_sesami.bluetooth_client.asyncio.open_connection",
+                new=AsyncMock(return_value=(reader, writer)),
+            ),
+            pytest.raises(TimeoutError, match="status timeout"),
+        ):
+            await sesami_bluetooth_client(
+                logger,
+                "AA:BB:CC:DD:EE:FF",
+                4,
+                request=None,
+                test_requests=False,
+                maxrecv=0,
+                status_timeout=0.05,
+            )
+
+        writer.close.assert_called_once()
+        writer.wait_closed.assert_awaited_once()
+
+    asyncio.run(run_test())
 
 
 def test_sesami_bluetooth_client_closes_socket_on_connect_error():
