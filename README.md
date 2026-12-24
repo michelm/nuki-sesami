@@ -337,11 +337,6 @@ Directions below are from the perspective of the `nuki-sesami`, `nuki-sesami-blu
   - `2` (`open`): unlatch the lock and open the door momentarily
   - `3` (`openhold`): unlatch the lock, open the door, and hold it open
 
-- **Keep-alive** (client → server):
-  ```json
-  {"jsonrpc": "2.0", "method": "alive"}
-  ```
-
 See [state.py](https://github.com/michelm/nuki-sesami/blob/main/src/nuki_sesami/state.py) (`DoorState`, `DoorMode`, `DoorRequestState`, `PushbuttonLogic`) and [lock.py](https://github.com/michelm/nuki-sesami/blob/main/src/nuki_sesami/lock.py) (`NukiLockState`, `NukiLockAction`, `NukiDoorsensorState`, `NukiLockTrigger`) for the full enum definitions used in status notifications and MQTT payloads.
 
 ## Development and Testing

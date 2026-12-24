@@ -276,7 +276,7 @@ def test_bluetooth_protocol_ignores_invalid_json_and_non_object_requests():
     with patch.object(agent, "run_coroutine") as mock_run:
         for req in invalid_requests:
             protocol.process_request(req)
-        protocol.process_request('{"jsonrpc": "2.0", "method": "alive"}')
+        protocol.process_request('{"jsonrpc": "2.0", "method": "ping"}')
 
     mock_run.assert_not_called()
     assert logger.warning.call_count == len(invalid_requests)

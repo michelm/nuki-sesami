@@ -100,10 +100,6 @@
       "params": {
         "door_request_state": 2
       }
-    },
-    "alive_request": {
-      "jsonrpc": "2.0",
-      "method": "alive"
     }
   }
 }
