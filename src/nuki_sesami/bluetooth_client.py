@@ -11,13 +11,6 @@ from nuki_sesami.state import DoorRequestState
 from nuki_sesami.util import get_logger
 
 
-async def send_alive(writer: asyncio.StreamWriter, addr: str, channel: int, logger: logging.Logger) -> None:
-    logger.info("send[%s, ch=%i] alive", addr, channel)
-    msg = json.dumps({"jsonrpc": "2.0", "method": "alive"})
-    writer.write(str(msg + "\n").encode())
-    await writer.drain()
-
-
 async def send_door_request(
     writer: asyncio.StreamWriter, state: DoorRequestState, addr: str, channel: int, logger: logging.Logger
 ) -> None:
@@ -28,12 +21,6 @@ async def send_door_request(
     msg = json.dumps({"jsonrpc": "2.0", "method": "set", "params": {"door_request_state": state.value}})
     writer.write(str(msg + "\n").encode())
     await writer.drain()
-
-
-async def send_alives(writer: asyncio.StreamWriter, logger: logging.Logger, addr: str, channel: int) -> None:
-    while True:
-        await send_alive(writer, addr, channel, logger)
-        await asyncio.sleep(5)
 
 
 async def send_requests(writer: asyncio.StreamWriter, logger: logging.Logger, addr: str, channel: int) -> None:
@@ -80,10 +67,6 @@ async def sesami_bluetooth_client(
     try:
         if request:
             await send_door_request(writer, DoorRequestState(request), addr, channel, logger)
-
-        task = asyncio.create_task(send_alives(writer, logger, addr, channel))
-        tasks.add(task)
-        task.add_done_callback(tasks.discard)
 
         if test_requests and not request:
             task = asyncio.create_task(send_requests(writer, logger, addr, channel))

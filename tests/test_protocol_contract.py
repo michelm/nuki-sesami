@@ -55,6 +55,3 @@ def test_bluetooth_jsonrpc_contract_structure() -> None:
     assert req["jsonrpc"] == "2.0"
     assert req["method"] == "set"
     assert DoorRequestState(req["params"]["door_request_state"]) == DoorRequestState.open
-
-    alive = bt["alive_request"]
-    assert alive == {"jsonrpc": "2.0", "method": "alive"}

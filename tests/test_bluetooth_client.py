@@ -8,26 +8,11 @@ from nuki_sesami.bluetooth_client import (
     build_parser,
     main,
     receive_status,
-    send_alive,
     send_door_request,
     send_requests,
     sesami_bluetooth_client,
 )
 from nuki_sesami.state import DoorRequestState
-
-
-def test_send_alive_writes_jsonrpc_message():
-    writer = MagicMock()
-    writer.drain = AsyncMock()
-    logger = MagicMock()
-
-    asyncio.run(send_alive(writer, "AA:BB:CC:DD:EE:FF", 4, logger))
-
-    writer.write.assert_called_once()
-    raw = writer.write.call_args.args[0]
-    assert raw.endswith(b"\n")
-    assert json.loads(raw.decode()) == {"jsonrpc": "2.0", "method": "alive"}
-    writer.drain.assert_awaited_once()
 
 
 def test_send_door_request_writes_jsonrpc_message():
@@ -137,15 +122,6 @@ def test_sesami_bluetooth_client_sends_request_and_cleans_up():
     writer = MagicMock()
     writer.drain = AsyncMock()
     writer.wait_closed = AsyncMock()
-    alives_cancelled = False
-
-    async def fake_alives(_writer, _logger, _addr, _channel):
-        nonlocal alives_cancelled
-        try:
-            await asyncio.sleep(10)
-        except asyncio.CancelledError:
-            alives_cancelled = True
-            raise
 
     with (
         patch("nuki_sesami.bluetooth_client.socket") as mock_socket,
@@ -153,7 +129,6 @@ def test_sesami_bluetooth_client_sends_request_and_cleans_up():
             "nuki_sesami.bluetooth_client.asyncio.open_connection",
             new=AsyncMock(return_value=(reader, writer)),
         ),
-        patch("nuki_sesami.bluetooth_client.send_alives", side_effect=fake_alives),
     ):
         asyncio.run(
             sesami_bluetooth_client(
@@ -168,7 +143,45 @@ def test_sesami_bluetooth_client_sends_request_and_cleans_up():
         "method": "set",
         "params": {"door_request_state": DoorRequestState.open.value},
     }
-    assert alives_cancelled
+    writer.close.assert_called_once()
+    writer.wait_closed.assert_awaited_once()
+
+
+def test_sesami_bluetooth_client_cancels_test_requests_task_on_exit():
+    logger = MagicMock()
+    reader = MagicMock()
+
+    async def fake_readline():
+        await asyncio.sleep(0)
+        return b'{"status": 1}\n'
+
+    reader.readline = AsyncMock(side_effect=fake_readline)
+    writer = MagicMock()
+    writer.drain = AsyncMock()
+    writer.wait_closed = AsyncMock()
+    requests_cancelled = False
+
+    async def fake_requests(_writer, _logger, _addr, _channel):
+        nonlocal requests_cancelled
+        try:
+            await asyncio.sleep(10)
+        except asyncio.CancelledError:
+            requests_cancelled = True
+            raise
+
+    with (
+        patch("nuki_sesami.bluetooth_client.socket"),
+        patch(
+            "nuki_sesami.bluetooth_client.asyncio.open_connection",
+            new=AsyncMock(return_value=(reader, writer)),
+        ),
+        patch("nuki_sesami.bluetooth_client.send_requests", side_effect=fake_requests),
+    ):
+        asyncio.run(
+            sesami_bluetooth_client(logger, "AA:BB:CC:DD:EE:FF", 4, request=None, test_requests=True, maxrecv=1)
+        )
+
+    assert requests_cancelled
     writer.close.assert_called_once()
     writer.wait_closed.assert_awaited_once()
 
@@ -187,7 +200,6 @@ def test_sesami_bluetooth_client_maxrecv_zero_receives_until_eof():
             "nuki_sesami.bluetooth_client.asyncio.open_connection",
             new=AsyncMock(return_value=(reader, writer)),
         ),
-        patch("nuki_sesami.bluetooth_client.send_alives", new=AsyncMock()),
     ):
         asyncio.run(
             sesami_bluetooth_client(
