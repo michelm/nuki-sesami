@@ -104,7 +104,7 @@ Matches the Bluetooth JSON-RPC `status` schema, extended with `connected` and hu
     "openhold": false,
     "opendoor": false
   },
-  "version": "3.0.1"
+  "version": "3.0.2"
 }
 ```
 
