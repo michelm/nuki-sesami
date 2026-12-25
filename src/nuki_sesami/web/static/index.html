@@ -222,7 +222,7 @@
     </header>
 
     <section class="card control-card" aria-label="Door controls">
-      <button id="action-btn" class="action-btn" type="button" disabled>Open Door</button>
+      <button id="action-btn" class="action-btn" type="button" disabled>---</button>
       <label id="hold-label" class="hold-row disabled" for="hold-toggle">
         <input id="hold-toggle" type="checkbox" disabled>
         <span>Hold door open</span>
@@ -299,6 +299,13 @@
       let busy = false;
       let connectionFeedbackActive = false;
 
+      function doorActionForState(doorState) {
+        if (doorState === DOOR_CLOSED) return "open";
+        if (doorState === DOOR_OPENHOLD) return "close";
+        if (doorState === DOOR_OPENED) return "none";
+        return "none";
+      }
+
       function formatLabel(name) {
         if (!name) return "Unknown";
         return String(name).replace(/_/g, " ");
@@ -332,6 +339,8 @@
         }
 
         if (!currentStatus) {
+          els.actionBtn.textContent = "---";
+          els.actionBtn.classList.remove("close-mode");
           els.actionBtn.disabled = true;
           els.holdToggle.disabled = true;
           els.holdLabel.classList.add("disabled");
@@ -349,32 +358,30 @@
         els.relayOpenhold.classList.toggle("active", Boolean(currentStatus.relay.openhold));
         els.relayOpendoor.classList.toggle("active", Boolean(currentStatus.relay.opendoor));
 
-        const isHoldOpen = doorState === DOOR_OPENHOLD;
-        const isOpening = doorState === DOOR_OPENED;
+        const action = online ? doorActionForState(doorState) : "none";
 
-        if (isHoldOpen) {
-          els.actionBtn.textContent = "Close Door";
-          els.actionBtn.classList.add("close-mode");
-        } else if (isOpening) {
-          els.actionBtn.textContent = "Opening...";
+        if (action === "open") {
+          els.actionBtn.textContent = "open";
           els.actionBtn.classList.remove("close-mode");
+        } else if (action === "close") {
+          els.actionBtn.textContent = "close";
+          els.actionBtn.classList.add("close-mode");
         } else {
-          els.actionBtn.textContent = els.holdToggle.checked ? "Open & Hold" : "Open Door";
+          els.actionBtn.textContent = "---";
           els.actionBtn.classList.remove("close-mode");
         }
 
-        els.actionBtn.disabled = !online || busy || isOpening;
-        const holdDisabled = !online || busy || doorState !== DOOR_CLOSED;
+        els.actionBtn.disabled = !online || busy || action === "none";
+        const holdDisabled = !online || busy || action !== "open";
         els.holdToggle.disabled = holdDisabled;
         els.holdLabel.classList.toggle("disabled", holdDisabled);
       }
 
-      els.holdToggle.addEventListener("change", render);
-
       els.actionBtn.addEventListener("click", async () => {
         if (!currentStatus || !currentStatus.connected || busy) return;
-        const isHoldOpen = currentStatus.door.state === DOOR_OPENHOLD;
-        const reqState = isHoldOpen ? REQ_CLOSE : (els.holdToggle.checked ? REQ_OPENHOLD : REQ_OPEN);
+        const action = doorActionForState(currentStatus.door.state);
+        if (action === "none") return;
+        const reqState = action === "close" ? REQ_CLOSE : (els.holdToggle.checked ? REQ_OPENHOLD : REQ_OPEN);
 
         busy = true;
         setFeedback("Sending command...");

@@ -390,6 +390,27 @@ def test_index_html_handles_terminal_sse_close():
     asyncio.run(run_test())
 
 
+def test_index_html_button_matches_android_app_state_machine():
+    async def run_test():
+        agent = SesamiWebAgent(MagicMock(), "3807B7EC", "3.0.0")
+        app = create_app(agent, start_mqtt=False)
+        async with TestClient(TestServer(app)) as client:
+            resp = await client.get("/")
+            assert resp.status == 200
+            html = await resp.text()
+            assert 'id="action-btn" class="action-btn" type="button" disabled>---</button>' in html
+            assert "function doorActionForState(doorState)" in html
+            assert 'els.actionBtn.textContent = "open";' in html
+            assert 'els.actionBtn.textContent = "close";' in html
+            assert 'els.actionBtn.textContent = "---";' in html
+            assert "Open Door" not in html
+            assert "Open & Hold" not in html
+            assert "Close Door" not in html
+            assert "Opening..." not in html
+
+    asyncio.run(run_test())
+
+
 def test_basic_auth_middleware_runs_verify_off_event_loop_thread(tmp_path):
     record = create_web_auth_record("sesami", "doorpass")
     (tmp_path / "web-auth.json").write_text(json.dumps(record))

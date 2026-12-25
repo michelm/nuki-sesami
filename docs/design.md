@@ -113,8 +113,8 @@ Matches the Bluetooth JSON-RPC `status` schema, extended with `connected` and hu
 Mirrors the Android app (`nuki-sesami-app`):
 
 - **Primary controls**:
-  - Single large **Open** / **Close** button (disabled while disconnected or while `door.state == opened` in normal `openclose` mode; switches to **Close** when `door.state == openhold`).
-  - **Hold open** toggle (sends `openhold` (`3`) instead of `open` (`2`); disabled when disconnected or when the door is not closed).
+  - Single large action button matching `nuki-sesami-app`: displays `open` (enabled) when `door.state == closed`, switches to `close` (enabled) when `door.state == openhold`, and displays `---` (disabled) while disconnected or while `door.state == opened` (opening in `openclose` mode or closing after leaving `openhold` mode).
+  - **Hold door open** toggle (sends `openhold` (`3`) instead of `open` (`2`); enabled only while connected and `door.state == closed`).
 - **Live status panel**:
   - Connection status indicator (green when MQTT and SSE are connected, warning state otherwise).
   - Lock state, door sensor state, door state/mode, relay indicators (`openclose`, `openhold`, `opendoor`), and service version.
