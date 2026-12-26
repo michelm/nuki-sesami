@@ -164,14 +164,38 @@ def _run_interactive(cmd: list[str], logger: Logger, *, dryrun: bool) -> None:
 
 
 def _install_dropin(
-    dropin_file: str, port: int, passwords_file: str, sudo: list[str], logger: Logger, dryrun: bool
+    dropin_file: str,
+    port: int,
+    passwords_file: str,
+    sudo: list[str],
+    logger: Logger,
+    dryrun: bool,
+    *,
+    tls_port: int | None = None,
+    cafile: str | None = None,
+    certfile: str | None = None,
+    keyfile: str | None = None,
 ) -> None:
-    content = (
-        "# Managed by nuki-sesami-admin mosquitto\n"
-        f"listener {port}\n"
-        "allow_anonymous false\n"
-        f"password_file {passwords_file}\n"
-    )
+    lines = [
+        "# Managed by nuki-sesami-admin mosquitto",
+        f"listener {port}",
+        "allow_anonymous false",
+        f"password_file {passwords_file}",
+    ]
+    if tls_port is not None:
+        if not (cafile and certfile and keyfile):
+            err_msg = "tls_port requires cafile, certfile, and keyfile"
+            raise ValueError(err_msg)
+        lines.extend(
+            [
+                "",
+                f"listener {tls_port}",
+                f"cafile {cafile}",
+                f"certfile {certfile}",
+                f"keyfile {keyfile}",
+            ]
+        )
+    content = "\n".join(lines) + "\n"
     if dryrun:
         logger.info("[dryrun] write '%s' (mode 0644)\n%s", dropin_file, content.rstrip())
         return
@@ -192,6 +216,10 @@ def mosquitto_setup(
     conf_file: str = MOSQUITTO_CONF_FILE,
     conf_dir: str = MOSQUITTO_CONF_DIR,
     dropin_file: str = MOSQUITTO_DROPIN_FILE,
+    tls_port: int | None = None,
+    cafile: str | None = None,
+    certfile: str | None = None,
+    keyfile: str | None = None,
 ) -> None:
     """Idempotently installs and configures Mosquitto on Debian/Raspberry Pi OS.
 
@@ -277,7 +305,18 @@ def mosquitto_setup(
         else:
             logger.info("existing mosquitto configuration detected; leaving listener/config files unchanged")
     else:
-        _install_dropin(dropin_file, port, passwords_file, sudo, logger, dryrun)
+        _install_dropin(
+            dropin_file,
+            port,
+            passwords_file,
+            sudo,
+            logger,
+            dryrun,
+            tls_port=tls_port,
+            cafile=cafile,
+            certfile=certfile,
+            keyfile=keyfile,
+        )
         wrote_dropin = True
 
     if wrote_dropin:

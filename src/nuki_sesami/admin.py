@@ -350,12 +350,18 @@ def config_file_create(logger: Logger, cpath: str, args: argparse.Namespace, *, 
     if not args.blue_macaddr:
         raise SesamiArgError(["-m", "--blue-macaddr"])
 
+    mqtt_cfg: dict[str, object] = {
+        "host": args.host,
+        "port": args.port,
+    }
+    if getattr(args, "mqtt_tls", False):
+        mqtt_cfg["tls"] = True
+    if getattr(args, "mqtt_ca_certs", None):
+        mqtt_cfg["ca-certs"] = args.mqtt_ca_certs
+
     config = {
         "nuki": {"device": device},
-        "mqtt": {
-            "host": args.host,
-            "port": args.port,
-        },
+        "mqtt": mqtt_cfg,
         "bluetooth": {"macaddr": args.blue_macaddr, "channel": args.blue_channel, "backlog": args.blue_backlog},
         "gpio": {
             "pushbutton": args.gpio_pushbutton,
@@ -792,6 +798,36 @@ def build_parser(version: str, *, use_env: bool = True) -> argparse.ArgumentPars
         type=str,
     )
     parser.add_argument(
+        "--mqtt-tls",
+        help="enable TLS for MQTT broker connections (env: NUKI_SESAMI_MQTT_TLS)",
+        action=argparse.BooleanOptionalAction,
+        default=env_bool("NUKI_SESAMI_MQTT_TLS"),
+    )
+    parser.add_argument(
+        "--mqtt-ca-certs",
+        help="optional PEM CA certificate path for MQTT TLS verification (env: NUKI_SESAMI_MQTT_CA_CERTS)",
+        default=env_str("NUKI_SESAMI_MQTT_CA_CERTS"),
+        type=str,
+    )
+    parser.add_argument(
+        "--mosquitto-tls-port",
+        help="optional Mosquitto TLS listener port (e.g. 8883) for 'mosquitto' action",
+        default=None,
+        type=int,
+    )
+    parser.add_argument(
+        "--mosquitto-certfile",
+        help="server certificate PEM path for Mosquitto TLS listener",
+        default=None,
+        type=str,
+    )
+    parser.add_argument(
+        "--mosquitto-keyfile",
+        help="server private key PEM path for Mosquitto TLS listener",
+        default=None,
+        type=str,
+    )
+    parser.add_argument(
         "-m",
         "--blue-macaddr",
         help="bluetooth mac address to listen on, e.g. 'B8:27:EB:B9:2A:F0' (env: NUKI_SESAMI_BLUE_MACADDR)",
@@ -994,7 +1030,16 @@ def main() -> None:
         elif args.action == "env":
             env_file_create(logger, args.env_file, force=args.force, dryrun=args.dryrun)
         elif args.action == "mosquitto":
-            mosquitto_setup(logger, port=args.port, sesami_user=args.username or "sesami", dryrun=args.dryrun)
+            mosquitto_setup(
+                logger,
+                port=args.port,
+                sesami_user=args.username or "sesami",
+                dryrun=args.dryrun,
+                tls_port=args.mosquitto_tls_port,
+                cafile=args.mqtt_ca_certs,
+                certfile=args.mosquitto_certfile,
+                keyfile=args.mosquitto_keyfile,
+            )
         else:
             services_create(logger, cpath, args)
     except KeyboardInterrupt:

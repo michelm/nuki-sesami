@@ -1,13 +1,18 @@
 {
-  "contract_version": "1.0.0",
+  "contract_version": "1.1.0",
   "mqtt_topics": {
     "nuki_state": "nuki/{devid}/state",
     "nuki_doorsensor": "nuki/{devid}/doorsensorState",
     "nuki_lock_action": "nuki/{devid}/lockAction",
     "nuki_lock_action_event": "nuki/{devid}/lockActionEvent",
+    "nuki_connected": "nuki/{devid}/connected",
+    "nuki_battery_charge": "nuki/{devid}/batteryChargeState",
+    "nuki_battery_critical": "nuki/{devid}/batteryCritical",
+    "nuki_battery_charging": "nuki/{devid}/batteryCharging",
     "sesami_request_state": "sesami/{devid}/request/state",
     "sesami_state": "sesami/{devid}/state",
     "sesami_mode": "sesami/{devid}/mode",
+    "sesami_online": "sesami/{devid}/online",
     "sesami_version": "sesami/{devid}/version",
     "sesami_relay_opendoor": "sesami/{devid}/relay/opendoor",
     "sesami_relay_openhold": "sesami/{devid}/relay/openhold",
@@ -80,7 +85,11 @@
       "params": {
         "nuki": {
           "lock": 1,
-          "doorsensor": 2
+          "doorsensor": 2,
+          "connected": true,
+          "battery": 85,
+          "battery_critical": false,
+          "battery_charging": false
         },
         "door": {
           "state": 0,
@@ -91,7 +100,8 @@
           "openhold": false,
           "opendoor": false
         },
-        "version": "3.0.1"
+        "online": true,
+        "version": "3.1.0"
       }
     },
     "set_request": {

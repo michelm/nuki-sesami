@@ -15,7 +15,15 @@ import aiomqtt
 from nuki_sesami.config import SesamiConfig, get_config
 from nuki_sesami.lock import NukiDoorsensorState, NukiLockState
 from nuki_sesami.state import DoorMode, DoorRequestState, DoorState
-from nuki_sesami.util import get_config_path, get_logger, mqtt_payload_decode, mqtt_retry_loop
+from nuki_sesami.util import (
+    build_mqtt_tls_context,
+    get_config_path,
+    get_logger,
+    mqtt_payload_decode,
+    mqtt_retry_loop,
+    parse_mqtt_battery,
+    parse_mqtt_bool,
+)
 
 
 async def mqtt_publish_sesami_request_state(client, agent, state: DoorRequestState) -> None:
@@ -149,6 +157,11 @@ class SesamiBluetoothAgent:
         self._nuki_device = config.nuki_device
         self._nuki_lock = NukiLockState.undefined
         self._nuki_doorsensor = NukiDoorsensorState.unknown
+        self._nuki_connected: bool | None = None
+        self._nuki_battery: int | None = None
+        self._nuki_battery_critical: bool | None = None
+        self._nuki_battery_charging: bool | None = None
+        self._controller_online: bool | None = None
         self._door_state = DoorState.closed
         self._door_mode = DoorMode.openclose
         self._relay_openclose = False
@@ -180,9 +193,22 @@ class SesamiBluetoothAgent:
         task.add_done_callback(self._on_task_done)
         return task
 
-    def get_status(self) -> dict:
-        return {
-            "nuki": {"lock": self._nuki_lock.value, "doorsensor": self._nuki_doorsensor.value},
+    def get_status(self) -> dict[str, object]:
+        nuki_status: dict[str, object] = {
+            "lock": self._nuki_lock.value,
+            "doorsensor": self._nuki_doorsensor.value,
+        }
+        if self._nuki_connected is not None:
+            nuki_status["connected"] = self._nuki_connected
+        if self._nuki_battery is not None:
+            nuki_status["battery"] = self._nuki_battery
+        if self._nuki_battery_critical is not None:
+            nuki_status["battery_critical"] = self._nuki_battery_critical
+        if self._nuki_battery_charging is not None:
+            nuki_status["battery_charging"] = self._nuki_battery_charging
+
+        status: dict[str, object] = {
+            "nuki": nuki_status,
             "door": {"state": self._door_state.value, "mode": self._door_mode.value},
             "relay": {
                 "openclose": self._relay_openclose,
@@ -191,6 +217,9 @@ class SesamiBluetoothAgent:
             },
             "version": self._version,
         }
+        if self._controller_online is not None:
+            status["online"] = self._controller_online
+        return status
 
     def get_jsonrpc_status_notification(self) -> str:
         status = self.get_status()
@@ -263,6 +292,51 @@ class SesamiBluetoothAgent:
         self.publish_status()
 
     @property
+    def nuki_connected(self) -> bool | None:
+        return self._nuki_connected
+
+    @nuki_connected.setter
+    def nuki_connected(self, value: bool | None) -> None:
+        self._nuki_connected = value
+        self.publish_status()
+
+    @property
+    def nuki_battery(self) -> int | None:
+        return self._nuki_battery
+
+    @nuki_battery.setter
+    def nuki_battery(self, value: int | None) -> None:
+        self._nuki_battery = value
+        self.publish_status()
+
+    @property
+    def nuki_battery_critical(self) -> bool | None:
+        return self._nuki_battery_critical
+
+    @nuki_battery_critical.setter
+    def nuki_battery_critical(self, value: bool | None) -> None:
+        self._nuki_battery_critical = value
+        self.publish_status()
+
+    @property
+    def nuki_battery_charging(self) -> bool | None:
+        return self._nuki_battery_charging
+
+    @nuki_battery_charging.setter
+    def nuki_battery_charging(self, value: bool | None) -> None:
+        self._nuki_battery_charging = value
+        self.publish_status()
+
+    @property
+    def controller_online(self) -> bool | None:
+        return self._controller_online
+
+    @controller_online.setter
+    def controller_online(self, value: bool | None) -> None:
+        self._controller_online = value
+        self.publish_status()
+
+    @property
     def door_state(self) -> DoorState:
         return self._door_state
 
@@ -313,6 +387,16 @@ def _apply_mqtt_message(agent: SesamiBluetoothAgent, device: str, topic: str, pa
         agent.nuki_lock = NukiLockState(int(payload))
     elif topic == f"nuki/{device}/doorsensorState":
         agent.nuki_doorsensor = NukiDoorsensorState(int(payload))
+    elif topic == f"nuki/{device}/connected":
+        agent.nuki_connected = parse_mqtt_bool(payload)
+    elif topic == f"nuki/{device}/batteryChargeState":
+        agent.nuki_battery = parse_mqtt_battery(payload)
+    elif topic == f"nuki/{device}/batteryCritical":
+        agent.nuki_battery_critical = parse_mqtt_bool(payload)
+    elif topic == f"nuki/{device}/batteryCharging":
+        agent.nuki_battery_charging = parse_mqtt_bool(payload)
+    elif topic == f"sesami/{device}/online":
+        agent.controller_online = parse_mqtt_bool(payload)
     elif topic == f"sesami/{device}/state":
         agent.door_state = DoorState(int(payload))
     elif topic == f"sesami/{device}/mode":
@@ -366,12 +450,18 @@ async def activate(logger: Logger, config: SesamiConfig, version: str) -> None:
                         port=config.mqtt_port,
                         username=config.mqtt_username,
                         password=config.mqtt_password,
+                        tls_context=build_mqtt_tls_context(config),
                     ) as client:
                         agent.activate(client)
                         try:
                             device = agent.nuki_device
                             await client.subscribe(f"nuki/{device}/state")
                             await client.subscribe(f"nuki/{device}/doorsensorState")
+                            await client.subscribe(f"nuki/{device}/connected")
+                            await client.subscribe(f"nuki/{device}/batteryChargeState")
+                            await client.subscribe(f"nuki/{device}/batteryCritical")
+                            await client.subscribe(f"nuki/{device}/batteryCharging")
+                            await client.subscribe(f"sesami/{device}/online")
                             await client.subscribe(f"sesami/{device}/state")
                             await client.subscribe(f"sesami/{device}/mode")
                             await client.subscribe(f"sesami/{device}/relay/openclose")
@@ -430,6 +520,7 @@ def main() -> None:
     logger.info("nuki.device      : %s", config.nuki_device)
     logger.info("mqtt.host        : %s", config.mqtt_host)
     logger.info("mqtt.port        : %i", config.mqtt_port)
+    logger.info("mqtt.tls         : %s", config.mqtt_tls)
     logger.info("mqtt.username    : %s", config.mqtt_username)
     logger.info("mqtt.password    : %s", "set" if config.mqtt_password else "unset")
     logger.info("bluetooth.macaddr: %s", config.bluetooth_macaddr)

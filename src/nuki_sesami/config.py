@@ -29,6 +29,10 @@ class MqttConfig(BaseModel):
     port: int = Field(ge=1, le=65535)
     username: str | None = None
     password: str | None = None
+    tls: bool = False
+    ca_certs: str | None = Field(default=None, alias="ca-certs")
+
+    model_config = ConfigDict(populate_by_name=True)
 
 
 class BluetoothConfig(BaseModel):
@@ -126,6 +130,16 @@ class SesamiConfig(BaseModel):
     def mqtt_password(self) -> str | None:
         """The password when connecting to the MQTT broker"""
         return self.mqtt.password
+
+    @property
+    def mqtt_tls(self) -> bool:
+        """Whether to connect to the MQTT broker using TLS"""
+        return self.mqtt.tls
+
+    @property
+    def mqtt_ca_certs(self) -> str | None:
+        """Optional path to a PEM CA certificate bundle for MQTT TLS verification"""
+        return self.mqtt.ca_certs
 
     @property
     def bluetooth_macaddr(self) -> str:

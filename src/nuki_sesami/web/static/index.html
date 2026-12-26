@@ -180,6 +180,9 @@
       font-size: 0.98rem;
       font-weight: 600;
     }
+    .stat-value.warn { color: var(--warn); }
+    .stat-value.err { color: var(--danger); }
+    .stat-value.ok { color: var(--ok); }
     .relays {
       display: flex;
       flex-wrap: wrap;
@@ -249,6 +252,14 @@
           <div class="stat-label">Door Sensor</div>
           <div id="sensor-state" class="stat-value">Unknown</div>
         </div>
+        <div class="stat">
+          <div class="stat-label">Lock Battery</div>
+          <div id="battery-state" class="stat-value">-</div>
+        </div>
+        <div class="stat">
+          <div class="stat-label">Lock Link</div>
+          <div id="lock-link" class="stat-value">-</div>
+        </div>
       </div>
 
       <div class="relays" aria-label="Relays">
@@ -284,6 +295,8 @@
         doorMode: document.getElementById("door-mode"),
         lockState: document.getElementById("lock-state"),
         sensorState: document.getElementById("sensor-state"),
+        batteryState: document.getElementById("battery-state"),
+        lockLink: document.getElementById("lock-link"),
         relayOpenclose: document.getElementById("relay-openclose"),
         relayOpenhold: document.getElementById("relay-openhold"),
         relayOpendoor: document.getElementById("relay-opendoor"),
@@ -319,11 +332,16 @@
 
       function render() {
         const mqttOk = Boolean(currentStatus && currentStatus.connected);
-        const online = sseState === "connected" && mqttOk;
+        const controllerOnline = !currentStatus || currentStatus.online !== false;
+        const lockOnline = !currentStatus || !currentStatus.nuki || currentStatus.nuki.connected !== false;
+        const online = sseState === "connected" && mqttOk && controllerOnline;
 
-        if (online) {
+        if (online && lockOnline) {
           els.connBadge.className = "conn-badge ok";
           els.connText.textContent = "Connected";
+        } else if (online && !lockOnline) {
+          els.connBadge.className = "conn-badge warn";
+          els.connText.textContent = "Lock offline";
         } else if (sseState === "closed") {
           els.connBadge.className = "conn-badge err";
           els.connText.textContent = "Disconnected";
@@ -333,9 +351,12 @@
         } else if (sseState !== "connected") {
           els.connBadge.className = "conn-badge warn";
           els.connText.textContent = "Reconnecting";
-        } else {
+        } else if (!mqttOk) {
           els.connBadge.className = "conn-badge err";
           els.connText.textContent = "MQTT offline";
+        } else {
+          els.connBadge.className = "conn-badge err";
+          els.connText.textContent = "Controller offline";
         }
 
         if (!currentStatus) {
@@ -353,6 +374,28 @@
         els.lockState.textContent = formatLabel(currentStatus.nuki.lock_name);
         els.sensorState.textContent = formatLabel(currentStatus.nuki.doorsensor_name);
         els.version.textContent = currentStatus.version || "-";
+
+        const battery = currentStatus.nuki.battery;
+        const batteryCritical = Boolean(currentStatus.nuki.battery_critical);
+        const batteryCharging = Boolean(currentStatus.nuki.battery_charging);
+        if (typeof battery === "number") {
+          const suffix = batteryCharging ? " (charging)" : (batteryCritical ? " (low)" : "");
+          els.batteryState.textContent = `${battery}%${suffix}`;
+          els.batteryState.className = batteryCritical
+            ? "stat-value err"
+            : (batteryCharging ? "stat-value ok" : "stat-value");
+        } else {
+          els.batteryState.textContent = "-";
+          els.batteryState.className = "stat-value";
+        }
+
+        if (typeof currentStatus.nuki.connected === "boolean") {
+          els.lockLink.textContent = currentStatus.nuki.connected ? "Online" : "Offline";
+          els.lockLink.className = currentStatus.nuki.connected ? "stat-value ok" : "stat-value err";
+        } else {
+          els.lockLink.textContent = "-";
+          els.lockLink.className = "stat-value";
+        }
 
         els.relayOpenclose.classList.toggle("active", Boolean(currentStatus.relay.openclose));
         els.relayOpenhold.classList.toggle("active", Boolean(currentStatus.relay.openhold));

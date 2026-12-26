@@ -494,3 +494,30 @@ def test_bluetooth_mqtt_publish_rejects_none_request():
         asyncio.run(mqtt_publish_sesami_request_state(client, agent, DoorRequestState.none))
 
     client.publish.assert_not_called()
+
+
+def test_bluetooth_mqtt_receiver_tracks_online_and_battery_telemetry():
+    async def messages():
+        yield SimpleNamespace(topic="sesami/12345678/online", payload=b"1")
+        yield SimpleNamespace(topic="nuki/12345678/connected", payload=b"true")
+        yield SimpleNamespace(topic="nuki/12345678/batteryChargeState", payload=b"76")
+        yield SimpleNamespace(topic="nuki/12345678/batteryCritical", payload=b"false")
+        yield SimpleNamespace(topic="nuki/12345678/batteryCharging", payload=b"true")
+
+    client = SimpleNamespace(messages=messages())
+    logger = MagicMock()
+    agent = SesamiBluetoothAgent(logger, _make_config(), "3.1.0")
+
+    asyncio.run(mqtt_receiver(client, agent))
+
+    status = agent.get_status()
+    assert status["online"] is True
+    assert status["nuki"] == {
+        "lock": NukiLockState.undefined.value,
+        "doorsensor": NukiDoorsensorState.unknown.value,
+        "connected": True,
+        "battery": 76,
+        "battery_critical": False,
+        "battery_charging": True,
+    }
+    logger.warning.assert_not_called()
