@@ -263,7 +263,7 @@ def test_door_activate_initializes_relays_and_publishes_initial_state():
         relays["opendoor"].off.assert_called_once()
         relays["openhold"].off.assert_called_once()
         relays["openclose"].on.assert_called_once()
-        mock_timer.assert_called_once_with(door, 40, 10)
+        mock_timer.assert_called_once_with(door, 40, 10, openhold_max_time=0)
         mqtt_client.publish.assert_any_await("sesami/12345678/relay/opendoor", 0, retain=True)
         mqtt_client.publish.assert_any_await("sesami/12345678/relay/openhold", 0, retain=True)
         mqtt_client.publish.assert_any_await("sesami/12345678/relay/openclose", 1, retain=True)
@@ -437,6 +437,38 @@ def test_timed_door_closed_forces_closed_after_timeout():
     assert asyncio.run(run_scenario(DoorState.openhold, openhold_mode=True, age_seconds=15)) == DoorState.openhold
 
 
+def test_timed_door_closed_auto_closes_openhold_when_max_time_exceeded():
+    async def run_scenario(age_seconds: int, max_time: float) -> MagicMock:
+        door = MagicMock()
+        door.state = DoorState.openhold
+        door.openhold_mode = True
+        door.state_changed_time = datetime.datetime.now(tz=datetime.UTC) - datetime.timedelta(seconds=age_seconds)
+        sleeps = 0
+
+        async def fake_sleep(_interval):
+            nonlocal sleeps
+            sleeps += 1
+            if sleeps > 1:
+                raise asyncio.CancelledError
+
+        with patch("nuki_sesami.door.asyncio.sleep", side_effect=fake_sleep), pytest.raises(asyncio.CancelledError):
+            await timed_door_closed(door, open_time=40, close_time=10, check_interval=0, openhold_max_time=max_time)
+        return door
+
+    # Disabled (0) -> never auto-closes
+    door_disabled = asyncio.run(run_scenario(age_seconds=3600, max_time=0))
+    door_disabled.on_door_request.assert_not_called()
+
+    # Within limit -> stays openhold
+    door_within = asyncio.run(run_scenario(age_seconds=120, max_time=600))
+    door_within.on_door_request.assert_not_called()
+
+    # Exceeded limit -> triggers close request
+    door_expired = asyncio.run(run_scenario(age_seconds=605, max_time=600))
+    door_expired.on_door_request.assert_called_once_with(DoorRequestState.close)
+    door_expired.logger.warning.assert_called_once()
+
+
 def test_run_coroutine_logs_unhandled_exception():
     async def run_test():
         door, _relays = _make_door(asyncio.get_running_loop())
@@ -507,7 +539,7 @@ def test_door_activate_reconnect_preserves_relays_and_reuses_timer_task():
         timer_starts = 0
         timer_cancelled = False
 
-        async def fake_timer(_door, _open_time, _close_time):
+        async def fake_timer(_door, _open_time, _close_time, **_kwargs):
             nonlocal timer_starts, timer_cancelled
             timer_starts += 1
             try:
@@ -561,7 +593,7 @@ def test_door_activate_reconnect_preserves_relays_and_reuses_timer_task():
 def test_door_deactivate_cancels_all_background_tasks_and_closes_gpio():
     cancelled = {"timer": False, "extra": False}
 
-    async def fake_timer(_door, _open_time, _close_time):
+    async def fake_timer(_door, _open_time, _close_time, **_kwargs):
         try:
             await asyncio.sleep(10)
         except asyncio.CancelledError:

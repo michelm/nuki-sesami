@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import contextlib
 import importlib.metadata
 import json
 import logging
@@ -23,6 +24,8 @@ from nuki_sesami.util import (
     mqtt_retry_loop,
     parse_mqtt_battery,
     parse_mqtt_bool,
+    sd_notify,
+    sd_watchdog_loop,
 )
 
 
@@ -441,6 +444,8 @@ async def activate(logger: Logger, config: SesamiConfig, version: str) -> None:
         sock.close()
         raise
 
+    watchdog_task = asyncio.create_task(sd_watchdog_loop(logger))
+    sd_notify("READY=1")
     try:
         async with blueserver:
             async for attempt in mqtt_retry_loop(logger):
@@ -475,6 +480,10 @@ async def activate(logger: Logger, config: SesamiConfig, version: str) -> None:
                 except aiomqtt.MqttError:
                     logger.error("[mqtt] connection failed (attempt %i)", attempt)
     finally:
+        sd_notify("STOPPING=1")
+        watchdog_task.cancel()
+        with contextlib.suppress(asyncio.CancelledError):
+            await watchdog_task
         agent.deactivate()
 
 

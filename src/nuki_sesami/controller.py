@@ -23,7 +23,14 @@ from nuki_sesami.config import SesamiConfig, get_config
 from nuki_sesami.door import ElectricDoor, mqtt_receiver
 from nuki_sesami.logic import OpenHoldStrategy, OpenStrategy, ToggleStrategy
 from nuki_sesami.state import PushbuttonLogic
-from nuki_sesami.util import build_mqtt_tls_context, get_config_path, get_logger, mqtt_retry_loop
+from nuki_sesami.util import (
+    build_mqtt_tls_context,
+    get_config_path,
+    get_logger,
+    mqtt_retry_loop,
+    sd_notify,
+    sd_watchdog_loop,
+)
 
 if TYPE_CHECKING:
     from nuki_sesami.logic import PushbuttonStrategy
@@ -41,6 +48,8 @@ async def activate(logger: Logger, config: SesamiConfig, version: str) -> None:
 
     loop = asyncio.get_running_loop()
     door = ElectricDoor(logger, config, version, strategy, loop=loop)
+    watchdog_task = asyncio.create_task(sd_watchdog_loop(logger))
+    sd_notify("READY=1")
 
     try:
         async for attempt in mqtt_retry_loop(logger):
@@ -73,6 +82,10 @@ async def activate(logger: Logger, config: SesamiConfig, version: str) -> None:
             except aiomqtt.MqttError:
                 logger.error("[mqtt] connection failed (attempt %i)", attempt)
     finally:
+        sd_notify("STOPPING=1")
+        watchdog_task.cancel()
+        with contextlib.suppress(asyncio.CancelledError):
+            await watchdog_task
         door.deactivate()
 
 
@@ -129,6 +142,7 @@ def main() -> None:
     logger.info("door-open-time   : %i", config.door_open_time)
     logger.info("door-close-time  : %i", config.door_close_time)
     logger.info("lock-unlatch-time: %i", config.lock_unlatch_time)
+    logger.info("openhold-max-time: %i", config.openhold_max_time)
 
     try:
         asyncio.run(activate(logger, config, version))

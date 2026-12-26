@@ -1,5 +1,6 @@
 import logging
 import os
+import socket
 import ssl
 import subprocess
 from unittest.mock import MagicMock, patch
@@ -16,6 +17,8 @@ from nuki_sesami.util import (
     parse_mqtt_battery,
     parse_mqtt_bool,
     run,
+    sd_notify,
+    sd_watchdog_interval,
 )
 
 
@@ -151,3 +154,41 @@ def test_build_mqtt_tls_context():
     )
     ctx = build_mqtt_tls_context(tls_cfg)
     assert isinstance(ctx, ssl.SSLContext)
+
+
+def test_sd_notify_sends_dgram_and_handles_missing_socket(tmp_path):
+    with patch.dict(os.environ, {}, clear=True):
+        assert sd_notify("READY=1") is False
+
+    sock_path = str(tmp_path / "notify.sock")
+    with socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM) as server:
+        server.bind(sock_path)
+        server.settimeout(2.0)
+        with patch.dict(os.environ, {"NOTIFY_SOCKET": sock_path}, clear=False):
+            assert sd_notify("READY=1") is True
+            assert sd_notify("WATCHDOG=1") is True
+        assert server.recv(64) == b"READY=1"
+        assert server.recv(64) == b"WATCHDOG=1"
+
+    with patch.dict(os.environ, {"NOTIFY_SOCKET": str(tmp_path / "missing.sock")}, clear=False):
+        assert sd_notify("READY=1") is False
+
+
+def test_sd_watchdog_interval():
+    with patch.dict(os.environ, {}, clear=True):
+        assert sd_watchdog_interval() is None
+
+    with patch.dict(os.environ, {"WATCHDOG_USEC": "30000000"}, clear=True):
+        assert sd_watchdog_interval() == 15.0
+
+    with patch.dict(os.environ, {"WATCHDOG_USEC": "30000000", "WATCHDOG_PID": str(os.getpid())}, clear=True):
+        assert sd_watchdog_interval() == 15.0
+
+    with patch.dict(os.environ, {"WATCHDOG_USEC": "30000000", "WATCHDOG_PID": "999999999"}, clear=True):
+        assert sd_watchdog_interval() is None
+
+    with patch.dict(os.environ, {"WATCHDOG_USEC": "0"}, clear=True):
+        assert sd_watchdog_interval() is None
+
+    with patch.dict(os.environ, {"WATCHDOG_USEC": "bad"}, clear=True):
+        assert sd_watchdog_interval() is None

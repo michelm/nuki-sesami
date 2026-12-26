@@ -566,3 +566,75 @@ def test_apply_mqtt_message_tracks_online_lock_connected_and_battery():
     assert nuki["battery"] == 82
     assert nuki["battery_critical"] is False
     assert nuki["battery_charging"] is True
+
+
+def test_history_endpoint_records_transitions_and_caps_ring_buffer():
+    async def run_test():
+        agent = SesamiWebAgent(MagicMock(), "3807B7EC", "3.1.0", command_cooldown=0.0)
+        mqtt_client = MagicMock()
+        mqtt_client.publish = AsyncMock()
+        agent.activate(mqtt_client)
+        app = create_app(agent, start_mqtt=False)
+
+        agent.door_state = DoorState.opened
+        agent.door_state = DoorState.opened  # duplicate must not record twice
+        agent.nuki_lock = NukiLockState.unlatched
+        agent.controller_online = True
+        agent.nuki_connected = False
+
+        async with TestClient(TestServer(app)) as client:
+            resp = await client.post("/api/door", json={"door_request_state": "openhold"})
+            assert resp.status == 202
+
+            hist_resp = await client.get("/api/history")
+            assert hist_resp.status == 200
+            data = await hist_resp.json()
+            events = data["events"]
+            assert len(events) == 5
+            # Newest first
+            assert events[0]["category"] == "command"
+            assert events[0]["event"] == "openhold"
+            assert events[1]["category"] == "lock_link"
+            assert events[1]["event"] == "offline"
+            assert events[2]["category"] == "controller"
+            assert events[2]["event"] == "online"
+            assert events[3]["category"] == "lock"
+            assert events[3]["event"] == "unlatched"
+            assert events[4]["category"] == "door"
+            assert events[4]["detail"] == "closed -> opened"
+
+        # Ring buffer caps at 50 events
+        for i in range(60):
+            agent.door_state = DoorState.closed if i % 2 == 0 else DoorState.opened
+        assert len(agent.get_history()) == 50
+
+    asyncio.run(run_test())
+
+
+def test_pwa_manifest_and_icon_endpoints():
+    async def run_test():
+        agent = SesamiWebAgent(MagicMock(), "3807B7EC", "3.1.0")
+        app = create_app(agent, start_mqtt=False)
+        async with TestClient(TestServer(app)) as client:
+            manifest_resp = await client.get("/manifest.json")
+            assert manifest_resp.status == 200
+            assert "application/manifest+json" in manifest_resp.headers["Content-Type"]
+            manifest = await manifest_resp.json()
+            assert manifest["name"] == "Nuki Sesami"
+            assert manifest["display"] == "standalone"
+            assert manifest["icons"][0]["src"] == "/icon.svg"
+
+            icon_resp = await client.get("/icon.svg")
+            assert icon_resp.status == 200
+            assert "image/svg+xml" in icon_resp.headers["Content-Type"]
+            svg = await icon_resp.text()
+            assert "<svg" in svg
+            assert "#2563EB" in svg
+
+            html_resp = await client.get("/")
+            html = await html_resp.text()
+            assert 'href="/manifest.json"' in html
+            assert 'href="/icon.svg"' in html
+            assert 'id="history-card"' in html
+
+    asyncio.run(run_test())

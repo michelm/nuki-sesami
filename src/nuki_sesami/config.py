@@ -93,6 +93,9 @@ class SesamiConfig(BaseModel):
     # The estimated time, in seconds, for the lock to move from locked or latched to unlatched
     lock_unlatch_time: int = Field(default=4, alias="lock-unlatch-time", gt=0)
 
+    # Optional safety timeout (seconds) to auto-close the door if left in openhold mode (0 = disabled)
+    openhold_max_time: int = Field(default=0, alias="openhold-max-time", ge=0)
+
     model_config = ConfigDict(populate_by_name=True)
 
     @field_validator("pushbutton", mode="before")

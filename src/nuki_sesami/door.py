@@ -63,13 +63,20 @@ async def mqtt_publish_sesami_relay_opendoor_blink(client: aiomqtt.Client, devic
 
 
 async def timed_door_closed(
-    door: ElectricDoor, open_time: float, close_time: float, check_interval: float = 3.0
+    door: ElectricDoor,
+    open_time: float,
+    close_time: float,
+    check_interval: float = 3.0,
+    openhold_max_time: float = 0.0,
 ) -> None:
     """Verifies and corrects the (logical) door state to closed when needed.
 
     Sometimes when opening the door, the door state is not updated to closed once the
     door (physically) has closed since the door sensor has failed to detect it. In this case
     this function will force the door state to closed after a configurable time.
+
+    When `openhold_max_time` is greater than 0, also acts as a safety auto-close timer
+    if the door remains held open beyond `openhold_max_time` seconds.
 
     Examples:
     - When opening the door momentarily (open/close) we expect the door to be closed
@@ -81,6 +88,7 @@ async def timed_door_closed(
     - open_time: The time (in [s]) needed to open and close the door
     - close_time: The time (in [s]) needed to close the door when ending openhold mode
     - check_interval: The check interval (in [s]) for the door state
+    - openhold_max_time: Optional safety timeout (in [s]) to auto-close openhold (0 = disabled)
     """
     while True:
         await asyncio.sleep(check_interval)
@@ -93,6 +101,12 @@ async def timed_door_closed(
             dt_unlatched = datetime.timedelta(seconds=close_time)
             if dt > dt_unlatched and not door.openhold_mode:
                 door.state = DoorState.closed
+            elif openhold_max_time > 0 and door.openhold_mode and dt > datetime.timedelta(seconds=openhold_max_time):
+                door.logger.warning(
+                    "[safety] openhold exceeded max time (%gs); closing door",
+                    openhold_max_time,
+                )
+                door.on_door_request(DoorRequestState.close)
 
 
 async def timed_lock_unlatched(door: ElectricDoor, unlatch_time: float = 4.0) -> None:
@@ -161,6 +175,7 @@ class ElectricDoor:
         self._door_open_time = config.door_open_time
         self._door_close_time = config.door_close_time
         self._lock_unlatch_time = config.lock_unlatch_time
+        self._openhold_max_time = config.openhold_max_time
         self._opendoor = Relay(config.gpio_opendoor, False)
         self._openhold_mode = Relay(config.gpio_openhold_mode, False)
         self._openclose_mode = Relay(config.gpio_openclose_mode, False)
@@ -222,7 +237,12 @@ class ElectricDoor:
 
         if self._door_closed_task is None or self._door_closed_task.done():
             self._door_closed_task = self.run_coroutine(
-                timed_door_closed(self, self._door_open_time, self._door_close_time)
+                timed_door_closed(
+                    self,
+                    self._door_open_time,
+                    self._door_close_time,
+                    openhold_max_time=self._openhold_max_time,
+                )
             )
 
         for name, state in [
