@@ -1,14 +1,20 @@
 import logging
 import os
+import ssl
 import subprocess
 from unittest.mock import MagicMock, patch
 
 import pytest
 
+from nuki_sesami.config import SesamiConfig
+from nuki_sesami.state import PushbuttonLogic
 from nuki_sesami.util import (
+    build_mqtt_tls_context,
     get_config_path,
     get_logger,
     mqtt_payload_decode,
+    parse_mqtt_battery,
+    parse_mqtt_bool,
     run,
 )
 
@@ -101,3 +107,47 @@ def test_get_logger_does_not_duplicate_handlers(tmp_path):
         for handler in list(logger.handlers):
             logger.removeHandler(handler)
             handler.close()
+
+
+def test_parse_mqtt_bool_and_battery():
+    assert parse_mqtt_bool("true") is True
+    assert parse_mqtt_bool("1") is True
+    assert parse_mqtt_bool("YES") is True
+    assert parse_mqtt_bool("false") is False
+    assert parse_mqtt_bool("0") is False
+    assert parse_mqtt_bool("No") is False
+    with pytest.raises(ValueError, match="invalid boolean"):
+        parse_mqtt_bool("maybe")
+
+    assert parse_mqtt_battery("0") == 0
+    assert parse_mqtt_battery("85") == 85
+    assert parse_mqtt_battery("100") == 100
+    with pytest.raises(ValueError, match="out of range"):
+        parse_mqtt_battery("101")
+    with pytest.raises(ValueError, match="out of range"):
+        parse_mqtt_battery("-1")
+
+
+def test_build_mqtt_tls_context():
+    plain_cfg = SesamiConfig.model_validate(
+        {
+            "nuki": {"device": "12345678"},
+            "mqtt": {"host": "localhost", "port": 1883},
+            "bluetooth": {"macaddr": "11:22:33:44:55:66", "channel": 4},
+            "gpio": {"pushbutton": 2, "opendoor": 26, "openhold-mode": 20, "openclose-mode": 21},
+            "pushbutton": PushbuttonLogic.openhold.name,
+        }
+    )
+    assert build_mqtt_tls_context(plain_cfg) is None
+
+    tls_cfg = SesamiConfig.model_validate(
+        {
+            "nuki": {"device": "12345678"},
+            "mqtt": {"host": "localhost", "port": 8883, "tls": True},
+            "bluetooth": {"macaddr": "11:22:33:44:55:66", "channel": 4},
+            "gpio": {"pushbutton": 2, "opendoor": 26, "openhold-mode": 20, "openclose-mode": 21},
+            "pushbutton": PushbuttonLogic.openhold.name,
+        }
+    )
+    ctx = build_mqtt_tls_context(tls_cfg)
+    assert isinstance(ctx, ssl.SSLContext)

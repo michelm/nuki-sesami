@@ -545,3 +545,24 @@ def test_auth_rate_limiter_window_expiry_reset_and_ip_cap():
     limiter.record_failure("10.0.0.11", now=300.0)
     limiter.record_failure("10.0.0.12", now=300.0)
     assert len(limiter._failures) == 2
+
+
+def test_apply_mqtt_message_tracks_online_lock_connected_and_battery():
+    logger = MagicMock()
+    agent = SesamiWebAgent(logger, "3807B7EC", "3.1.0")
+    device = "3807B7EC"
+
+    _apply_mqtt_message(agent, device, f"sesami/{device}/online", "1")
+    _apply_mqtt_message(agent, device, f"nuki/{device}/connected", "true")
+    _apply_mqtt_message(agent, device, f"nuki/{device}/batteryChargeState", "82")
+    _apply_mqtt_message(agent, device, f"nuki/{device}/batteryCritical", "false")
+    _apply_mqtt_message(agent, device, f"nuki/{device}/batteryCharging", "true")
+
+    status = agent.get_status()
+    assert status["online"] is True
+    nuki = status["nuki"]
+    assert isinstance(nuki, dict)
+    assert nuki["connected"] is True
+    assert nuki["battery"] == 82
+    assert nuki["battery_critical"] is False
+    assert nuki["battery_charging"] is True

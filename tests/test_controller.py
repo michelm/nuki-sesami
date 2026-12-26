@@ -32,6 +32,8 @@ def _make_config(pushbutton: PushbuttonLogic = PushbuttonLogic.openhold) -> Sesa
 )
 def test_controller_activate_selects_strategy_and_subscribes(logic, expected_cls):
     subscribed: list[str] = []
+    published: list[tuple[str, str, bool]] = []
+    client_kwargs: list[dict[str, object]] = []
 
     class FakeClient:
         async def __aenter__(self):
@@ -42,6 +44,9 @@ def test_controller_activate_selects_strategy_and_subscribes(logic, expected_cls
 
         async def subscribe(self, topic):
             subscribed.append(topic)
+
+        async def publish(self, topic, payload, *, retain=False):
+            published.append((topic, str(payload), retain))
 
     async def retry_once(_logger):
         yield 1
@@ -54,11 +59,15 @@ def test_controller_activate_selects_strategy_and_subscribes(logic, expected_cls
         created_strategies.append(strategy)
         return fake_door
 
+    def make_client(*_a, **kw):
+        client_kwargs.append(kw)
+        return FakeClient()
+
     logger = MagicMock()
     with (
         patch("nuki_sesami.controller.ElectricDoor", side_effect=make_door),
         patch("nuki_sesami.controller.mqtt_retry_loop", side_effect=retry_once),
-        patch("nuki_sesami.controller.aiomqtt.Client", side_effect=lambda *_a, **_kw: FakeClient()),
+        patch("nuki_sesami.controller.aiomqtt.Client", side_effect=make_client),
         patch("nuki_sesami.controller.mqtt_receiver", new=AsyncMock()),
     ):
         asyncio.run(activate(logger, _make_config(logic), "2.3.0"))
@@ -66,6 +75,16 @@ def test_controller_activate_selects_strategy_and_subscribes(logic, expected_cls
     assert len(created_strategies) == 1
     assert isinstance(created_strategies[0], expected_cls)
     fake_door.activate.assert_called_once()
+    assert client_kwargs[0]["tls_context"] is None
+    will = client_kwargs[0]["will"]
+    assert isinstance(will, aiomqtt.Will)
+    assert str(will.topic) == "sesami/12345678/online"
+    assert will.payload == "0"
+    assert will.retain is True
+    assert published == [
+        ("sesami/12345678/online", "1", True),
+        ("sesami/12345678/online", "0", True),
+    ]
     assert subscribed == [
         "nuki/12345678/state",
         "nuki/12345678/lockAction",
@@ -95,6 +114,9 @@ def test_controller_activate_retries_on_mqtt_error():
             return False
 
         async def subscribe(self, _topic):
+            return None
+
+        async def publish(self, _topic, _payload, **_kwargs):
             return None
 
     receiver_calls = 0
@@ -138,6 +160,9 @@ def test_controller_activate_propagates_non_mqtt_error():
             return False
 
         async def subscribe(self, _topic):
+            return None
+
+        async def publish(self, _topic, _payload, **_kwargs):
             return None
 
     async def failing_receiver(_client, _door):

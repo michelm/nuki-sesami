@@ -3,10 +3,15 @@ from __future__ import annotations
 import asyncio
 import logging
 import os
+import ssl
 import subprocess
 import sys
 from logging import Logger
 from logging.handlers import RotatingFileHandler
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from nuki_sesami.config import SesamiConfig
 
 
 def get_logger(name: str, path: str | None = None, level: int = logging.INFO) -> Logger:
@@ -103,6 +108,36 @@ def mqtt_payload_decode(payload: bytes | bytearray | str | float | None) -> str:
         return payload
     msg = f"unsupported MQTT payload type: {type(payload).__name__}"
     raise TypeError(msg)
+
+
+def parse_mqtt_bool(payload: str) -> bool:
+    """Parses MQTT boolean payloads ('true'/'false', '1'/'0', 'yes'/'no')."""
+    normalized = payload.strip().lower()
+    if normalized in {"1", "true", "yes"}:
+        return True
+    if normalized in {"0", "false", "no"}:
+        return False
+    msg = f"invalid boolean payload: {payload!r}"
+    raise ValueError(msg)
+
+
+MAX_BATTERY_PERCENT = 100
+
+
+def parse_mqtt_battery(payload: str) -> int:
+    """Parses a Nuki battery percentage payload (0..100)."""
+    value = int(payload.strip())
+    if not 0 <= value <= MAX_BATTERY_PERCENT:
+        msg = f"battery percentage out of range (0..100): {value}"
+        raise ValueError(msg)
+    return value
+
+
+def build_mqtt_tls_context(config: SesamiConfig) -> ssl.SSLContext | None:
+    """Builds an SSLContext when MQTT TLS is enabled in config, else None."""
+    if not config.mqtt_tls:
+        return None
+    return ssl.create_default_context(cafile=config.mqtt_ca_certs)
 
 
 async def mqtt_retry_loop(logger: Logger, interval: int = 5):

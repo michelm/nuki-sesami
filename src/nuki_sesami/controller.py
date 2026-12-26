@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import contextlib
 import importlib.metadata
 import logging
 import os
@@ -22,7 +23,7 @@ from nuki_sesami.config import SesamiConfig, get_config
 from nuki_sesami.door import ElectricDoor, mqtt_receiver
 from nuki_sesami.logic import OpenHoldStrategy, OpenStrategy, ToggleStrategy
 from nuki_sesami.state import PushbuttonLogic
-from nuki_sesami.util import get_config_path, get_logger, mqtt_retry_loop
+from nuki_sesami.util import build_mqtt_tls_context, get_config_path, get_logger, mqtt_retry_loop
 
 if TYPE_CHECKING:
     from nuki_sesami.logic import PushbuttonStrategy
@@ -44,15 +45,21 @@ async def activate(logger: Logger, config: SesamiConfig, version: str) -> None:
     try:
         async for attempt in mqtt_retry_loop(logger):
             try:
+                device = door.nuki_device
+                online_topic = f"sesami/{device}/online"
+                tls_context = build_mqtt_tls_context(config)
+                will = aiomqtt.Will(topic=online_topic, payload="0", retain=True)
                 async with aiomqtt.Client(
                     config.mqtt_host,
                     port=config.mqtt_port,
                     username=config.mqtt_username,
                     password=config.mqtt_password,
+                    tls_context=tls_context,
+                    will=will,
                 ) as client:
                     door.activate(client)
+                    await client.publish(online_topic, "1", retain=True)
                     try:
-                        device = door.nuki_device
                         await client.subscribe(f"nuki/{device}/state")
                         await client.subscribe(f"nuki/{device}/lockAction")
                         await client.subscribe(f"nuki/{device}/lockActionEvent")
@@ -60,6 +67,8 @@ async def activate(logger: Logger, config: SesamiConfig, version: str) -> None:
                         await client.subscribe(f"sesami/{device}/request/state")
                         await mqtt_receiver(client, door)
                     finally:
+                        with contextlib.suppress(aiomqtt.MqttError):
+                            await client.publish(online_topic, "0", retain=True)
                         door.clear_mqtt()
             except aiomqtt.MqttError:
                 logger.error("[mqtt] connection failed (attempt %i)", attempt)
@@ -110,6 +119,7 @@ def main() -> None:
     logger.info("nuki.device      : %s", config.nuki_device)
     logger.info("mqtt.host        : %s", config.mqtt_host)
     logger.info("mqtt.port        : %i", config.mqtt_port)
+    logger.info("mqtt.tls         : %s", config.mqtt_tls)
     logger.info("mqtt.username    : %s", config.mqtt_username)
     logger.info("mqtt.password    : %s", "set" if config.mqtt_password else "unset")
     logger.info("gpio.pushbutton  : %s", config.gpio_pushbutton)

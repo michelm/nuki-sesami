@@ -427,3 +427,63 @@ def test_mosquitto_setup_warns_when_requested_port_missing_on_existing_config(tm
     assert "requested port 1884" in warning_msg
     called_cmds = [call.args[0] for call in mock_run.call_args_list]
     assert not any("install" in cmd for cmd in called_cmds)
+
+
+def test_mosquitto_setup_writes_tls_listener_in_dropin_dryrun(tmp_path):
+    conf_file = tmp_path / "mosquitto.conf"
+    conf_dir = tmp_path / "conf.d"
+    conf_dir.mkdir()
+    conf_file.write_text("include_dir /etc/mosquitto/conf.d\n")
+    dropin = conf_dir / "nuki-sesami.conf"
+
+    logger = MagicMock(spec=logging.Logger)
+    with (
+        patch("os.geteuid", return_value=0),
+        patch("nuki_sesami.mosquitto._mosquitto_binaries_present", return_value=True),
+        patch("nuki_sesami.mosquitto._file_is_nonempty", return_value=True),
+        patch("nuki_sesami.mosquitto._user_exists_in_passwords", return_value=True),
+        patch("nuki_sesami.mosquitto.run"),
+    ):
+        mosquitto_setup(
+            logger,
+            dryrun=True,
+            conf_file=str(conf_file),
+            conf_dir=str(conf_dir),
+            dropin_file=str(dropin),
+            tls_port=8883,
+            cafile="/etc/mosquitto/certs/ca.crt",
+            certfile="/etc/mosquitto/certs/server.crt",
+            keyfile="/etc/mosquitto/certs/server.key",
+        )
+
+    logged = "\n".join(call.args[0] % call.args[1:] for call in logger.info.call_args_list)
+    assert "listener 8883" in logged
+    assert "cafile /etc/mosquitto/certs/ca.crt" in logged
+    assert "certfile /etc/mosquitto/certs/server.crt" in logged
+    assert "keyfile /etc/mosquitto/certs/server.key" in logged
+
+
+def test_mosquitto_setup_rejects_tls_port_without_certs(tmp_path):
+    conf_file = tmp_path / "mosquitto.conf"
+    conf_dir = tmp_path / "conf.d"
+    conf_dir.mkdir()
+    conf_file.write_text("include_dir /etc/mosquitto/conf.d\n")
+    dropin = conf_dir / "nuki-sesami.conf"
+
+    logger = MagicMock(spec=logging.Logger)
+    with (
+        patch("os.geteuid", return_value=0),
+        patch("nuki_sesami.mosquitto._mosquitto_binaries_present", return_value=True),
+        patch("nuki_sesami.mosquitto._file_is_nonempty", return_value=True),
+        patch("nuki_sesami.mosquitto._user_exists_in_passwords", return_value=True),
+        patch("nuki_sesami.mosquitto.run"),
+        pytest.raises(ValueError, match="cafile, certfile, and keyfile"),
+    ):
+        mosquitto_setup(
+            logger,
+            dryrun=True,
+            conf_file=str(conf_file),
+            conf_dir=str(conf_dir),
+            dropin_file=str(dropin),
+            tls_port=8883,
+        )
