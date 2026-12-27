@@ -10,8 +10,8 @@ An electric door controller needs trigger signals to be _opened_, _closed_, or _
 
 - **Nuki app / peripherals**: When the smart lock is _unlatched_ (e.g., via the _Nuki_ app or _Nuki Fob_), the `nuki-sesami` service triggers the door to open and close automatically.
 - **Pushbutton**: Pressing a pushbutton wired to the Raspberry Pi opens (and optionally holds open) or closes the door depending on the configured pushbutton mode.
-- **Web UI *(optional)***: The built-in `nuki-sesami-web` service provides a mobile-friendly browser interface with live status updates and door controls over MQTT.
-- **Smartphone app *(optional)***: The [_Nuki Sesami_ Android App](https://github.com/michelm/nuki-sesami-app) can open, hold open, or close the door over MQTT or Bluetooth (via `nuki-sesami-bluez`).
+- **Web UI *(optional)***: The built-in `nuki-sesami-web` service provides an installable mobile-first PWA with live status, lock battery & liveness telemetry, recent activity history, Android app QR pairing, and door controls over MQTT.
+- **Smartphone app *(optional)***: The [_Nuki Sesami_ Android App](https://github.com/michelm/nuki-sesami-app) can open, hold open, or close the door over Auto/MQTT/Bluetooth (via `nuki-sesami-bluez`), and can be configured via QR code or deep link exported from `nuki-sesami`.
 
 Communication between `nuki-sesami` services and the _Nuki 3.0 Pro_ smart lock uses MQTT (for example, a _Mosquitto_ broker running on the same Raspberry Pi).
 
@@ -82,6 +82,11 @@ This command is idempotent and:
 - Creates `/etc/mosquitto/passwords` (or reuses an existing `password_file`) and prompts interactively for any missing MQTT users (`nuki`, `sesami`, `android`).
 - Configures `/etc/mosquitto/conf.d/nuki-sesami.conf` on a fresh install and starts or reloads `mosquitto.service`.
 
+Optional Mosquitto hardening flags:
+
+- **Least-privilege topic ACLs**: Pass `--mosquitto-acl -d <DEVID>` to generate `/etc/mosquitto/nuki-sesami.acl`, restricting `nuki`, `sesami`, and `android` to only the topics each client needs.
+- **TLS listener**: Pass `--mosquitto-tls-port 8883 --mosquitto-certfile <cert.pem> --mosquitto-keyfile <key.pem>` to configure an additional encrypted MQTT listener.
+
 > [!TIP]
 > Running on a **shared Mosquitto broker** (e.g., alongside Home Assistant or Zigbee2MQTT)? Preview first with `nuki-sesami-admin mosquitto --dryrun`.
 
@@ -129,7 +134,9 @@ nuki-sesami-admin status
 What this does:
 
 - `nuki-sesami-admin env` pre-fills `NUKI_SESAMI_BLUE_MACADDR` automatically from `bluetoothctl list` when available (run `bluetoothctl list` manually if left blank).
-- `nuki-sesami-admin setup` writes `config.json`, `auth.json` (`0400`), and `clients.json` into `~/.config/nuki-sesami/`, then installs, enables, and restarts `nuki-sesami.service` and `nuki-sesami-bluez.service` running as your user (with `SupplementaryGroups=gpio` / `bluetooth`, `NoNewPrivileges=true`, and `PrivateTmp=true`).
+- `nuki-sesami-admin setup` writes `config.json`, `auth.json` (`0400`), and `clients.json` into `~/.config/nuki-sesami/`, then installs, enables, and restarts `nuki-sesami.service` and `nuki-sesami-bluez.service` running as your user (with `Type=notify`, `WatchdogSec=30s`, `SupplementaryGroups=gpio` / `bluetooth`, `NoNewPrivileges=true`, and `PrivateTmp=true`).
+- To connect to Mosquitto over **TLS**, enable `--mqtt-tls` (and optionally `--mqtt-ca-certs <ca.pem>`) via CLI flags or `NUKI_SESAMI_MQTT_TLS=1` / `NUKI_SESAMI_MQTT_CA_CERTS` in `setup.env`.
+- To auto-close the door if left in `openhold` mode past a safety limit, set `NUKI_SESAMI_OPENHOLD_MAX_TIME` (seconds, `0` disables) or pass `--openhold-max-time`.
 - To also enable the optional **Web UI**, make sure you installed `"nuki-sesami[web]"` in Step 1 and uncomment `NUKI_SESAMI_WEB=1`, `NUKI_SESAMI_WEB_USERNAME`, and `NUKI_SESAMI_WEB_PASSWORD` in `~/.config/nuki-sesami/setup.env` before running `setup` (this also writes `web-auth.json` (`0400`) and installs `nuki-sesami-web.service` with no extra device groups).
 - Pass `--dryrun` to preview all generated files and commands without making changes, `--no-systemd` to write only the configuration files without installing systemd services, or run `nuki-sesami-admin remove` to stop, disable, and remove all installed services.
 
@@ -165,7 +172,21 @@ Skip this step if you do not use Bluetooth (for example, if you only use the Nuk
    quit
    ```
 
-In the _Nuki Sesami_ Android app settings, select Bluetooth and configure the Raspberry Pi's Bluetooth MAC address and RFCOMM channel (default `4`).
+In the _Nuki Sesami_ Android app settings, select **Auto** or **Bluetooth** and configure the Raspberry Pi's Bluetooth MAC address and RFCOMM channel (default `4`), or import the full configuration automatically as shown below.
+
+### 6. Provision the Android app *(optional)*
+
+To avoid entering device IDs, MQTT broker settings, and Bluetooth addresses manually in [_Nuki Sesami_ Android App](https://github.com/michelm/nuki-sesami-app) v2.0+, export a password-free provisioning QR code, `nuki-sesami://configure` deep link, or JSON snippet:
+
+```bash
+# Print deep link, terminal QR code, and JSON payload (override host if config.json uses localhost)
+nuki-sesami-admin export-config --export-host raspi-door.local
+
+# Output a single format: all | uri | json | qr
+nuki-sesami-admin export-config --export-format qr --export-host 192.168.1.50
+```
+
+Scan the QR code via **Settings** > **Scan QR** (or paste the link/JSON via **Paste config**) in the Android app, or open the collapsible **Pair Android App** card directly inside `nuki-sesami-web`. For security, the MQTT password is never included in provisioning exports and must be entered once in the app.
 
 ## Upgrading
 
@@ -190,11 +211,13 @@ The pushbutton supports three modes (`NUKI_SESAMI_PUSHBUTTON` / `-B` / `"pushbut
 - **`open`**: Press once to unlatch the lock and open the door momentarily; it closes automatically after a few seconds.
 - **`toggle`**: Cycles between `open`, `openhold`, and `closed`.
 
-At startup, the controller initializes into _open/close_ mode: **Relay CH3** (`openclose`) active and **Relay CH2** (`openhold`) inactive. In `openhold` mode, those two relays flip (**Relay CH2** active, **Relay CH3** inactive).
+At startup, the controller initializes into _open/close_ mode: **Relay CH3** (`openclose`) active and **Relay CH2** (`openhold`) inactive. In `openhold` mode, those two relays flip (**Relay CH2** active, **Relay CH3** inactive). If `openhold-max-time` (`--openhold-max-time` / `NUKI_SESAMI_OPENHOLD_MAX_TIME`) is set to a positive number of seconds, the controller automatically exits `openhold` mode and closes the door when the safety timer expires.
+
+The controller also publishes a retained MQTT Last Will & Testament (LWT) on `sesami/<DEVID>/online` (`1` while running, `0` on graceful shutdown or unexpected broker disconnect) so clients immediately detect when the service goes offline.
 
 ### Web UI *(optional)*
 
-`nuki-sesami-web` provides a lightweight `aiohttp` + Server-Sent Events (SSE) mobile-first web interface for door control and live status over MQTT (requires `pip install "nuki-sesami[web]"`).
+`nuki-sesami-web` provides a lightweight `aiohttp` + Server-Sent Events (SSE) mobile-first **Progressive Web App (PWA)** for door control and live status over MQTT (requires `pip install "nuki-sesami[web]"`). It can be added to a phone's home screen, surfaces controller/lock offline states and Nuki battery telemetry, includes a collapsible **Recent Activity** log (last 50 events), and offers a collapsible **Pair Android App** card with a live QR code and deep link.
 
 **Accessing the Web UI:**
 
@@ -206,14 +229,24 @@ By default `nuki-sesami-web` binds to `127.0.0.1:8080` and requires HTTP Basic A
 
 **HTTP / SSE endpoints:**
 
-- `GET /` — Mobile-first single-page web UI
-- `GET /api/status` — Current JSON status snapshot (lock, door sensor, door state/mode, relays, version, MQTT connection)
+- `GET /` — Mobile-first single-page web UI (PWA)
+- `GET /manifest.json`, `GET /icon.svg` — PWA web app manifest and app icon
+- `GET /api/status` — Current JSON status snapshot (lock, door sensor, lock link & battery, controller online LWT, door state/mode, relays, version, MQTT connection)
+- `GET /api/history` — Recent door, lock, controller, and web command events (bounded 50-event ring buffer, newest first)
+- `GET /api/provisioning` — Password-free Android app provisioning payload (`uri`, `payload`, `qr_svg_url`; `Cache-Control: no-store`)
+- `GET /api/provisioning/qr.svg` — SVG QR code encoding the `nuki-sesami://configure` deep link (`Cache-Control: no-store`)
 - `GET /api/events` — Real-time SSE status stream
 - `POST /api/door` — Door request (`{"door_request_state": "open" | "openhold" | "close"}` or `1`/`2`/`3`)
 
 See [docs/design.md](https://github.com/michelm/nuki-sesami/blob/main/docs/design.md) for the full web UI architecture, security model, and API specification.
 
 ## Verification and Troubleshooting
+
+Run the built-in health diagnostics to verify configuration, secret file permissions, live MQTT connectivity, Bluetooth adapter status, GPIO availability, and systemd units in one pass:
+
+```bash
+nuki-sesami-admin doctor
+```
 
 Check installed service status and follow live logs:
 
@@ -241,7 +274,7 @@ The package installs the following commands:
 | `nuki-sesami` | Main electric door controller daemon (GPIO + MQTT) |
 | `nuki-sesami-bluez` | Bluetooth RFCOMM-to-MQTT bridge for the smartphone app |
 | `nuki-sesami-web` | *(Optional)* Web UI (HTTP + SSE-to-MQTT) for door control and live status |
-| `nuki-sesami-admin` | `setup`, `status`, `remove` systemd units, generate `env` template, or configure `mosquitto` |
+| `nuki-sesami-admin` | `setup`, `status`, `doctor`, `export-config`, `remove`, `env` template, or `mosquitto` setup |
 | `nuki-sesami-bluetest` | Bluetooth test client mimicking the smartphone app |
 
 ### Configuration precedence and direct CLI usage
@@ -287,6 +320,9 @@ All relay outputs are **active-low** (matching the Waveshare RPi Relay Board) an
 | `door-open-time` | `-O`, `--door-open-time` | `40` | Timeout (s) to reset state to `closed` in `openclose` mode |
 | `door-close-time` | `-C`, `--door-close-time` | `10` | Timeout (s) to reset state to `closed` when leaving `openhold` |
 | `lock-unlatch-time` | `-L`, `--lock-unlatch-time` | `4` | Timeout (s) to trigger door open if lock stays `unlatching` |
+| `openhold-max-time` | `--openhold-max-time` | `0` | Optional safety auto-close timeout (s) for `openhold` mode (`0` = disabled) |
+| `mqtt.tls` | `--mqtt-tls` | `false` | Enable TLS for MQTT client connections (`NUKI_SESAMI_MQTT_TLS`) |
+| `mqtt.ca-certs` | `--mqtt-ca-certs` | *(system CAs)* | Optional PEM CA bundle path for MQTT TLS (`NUKI_SESAMI_MQTT_CA_CERTS`) |
 
 ### File locations
 
@@ -308,11 +344,16 @@ Directions below are from the perspective of the `nuki-sesami`, `nuki-sesami-blu
 | --- | --- | --- | --- |
 | Sub | <code>nuki&#8209;sesami</code>,&nbsp;<code>nuki&#8209;sesami&#8209;bluez</code>,&nbsp;<code>nuki&#8209;sesami&#8209;web</code> | `nuki/<DEVID>/state` | Nuki lock state int (`1=locked`, `3=unlocked`, `5=unlatched`, `7=unlatching`, …) |
 | Sub | <code>nuki&#8209;sesami</code>,&nbsp;<code>nuki&#8209;sesami&#8209;bluez</code>,&nbsp;<code>nuki&#8209;sesami&#8209;web</code> | `nuki/<DEVID>/doorsensorState` | Door sensor int (`2=door_closed`, `3=door_opened`, …) |
+| Sub | <code>nuki&#8209;sesami&#8209;bluez</code>,&nbsp;<code>nuki&#8209;sesami&#8209;web</code> | `nuki/<DEVID>/connected` | Nuki lock MQTT liveness (`true`/`false` or `1`/`0`) |
+| Sub | <code>nuki&#8209;sesami&#8209;bluez</code>,&nbsp;<code>nuki&#8209;sesami&#8209;web</code> | `nuki/<DEVID>/batteryChargeState` | Lock battery percentage (`0`–`100`) |
+| Sub | <code>nuki&#8209;sesami&#8209;bluez</code>,&nbsp;<code>nuki&#8209;sesami&#8209;web</code> | `nuki/<DEVID>/batteryCritical` | Lock battery critical flag (`true`/`false` or `1`/`0`) |
+| Sub | <code>nuki&#8209;sesami&#8209;bluez</code>,&nbsp;<code>nuki&#8209;sesami&#8209;web</code> | `nuki/<DEVID>/batteryCharging` | Lock battery charging flag (`true`/`false` or `1`/`0`) |
 | Sub | <code>nuki&#8209;sesami</code> | `nuki/<DEVID>/lockAction` | Nuki lock action int (`1=unlock`, `2=lock`, `3=unlatch`, …) |
 | Sub | <code>nuki&#8209;sesami</code> | `nuki/<DEVID>/lockActionEvent` | CSV: `action,trigger,auth_id,code_id,auto_unlock` |
 | Sub | <code>nuki&#8209;sesami</code> | `sesami/<DEVID>/request/state` | `1=close`, `2=open`, `3=openhold` (`0=none` is ignored) |
 | Pub | <code>nuki&#8209;sesami&#8209;bluez</code>,&nbsp;<code>nuki&#8209;sesami&#8209;web</code> | `sesami/<DEVID>/request/state` | `1=close`, `2=open`, `3=openhold` |
 | Pub | <code>nuki&#8209;sesami</code> | `nuki/<DEVID>/lockAction` | Lock action int (`retain=false`) |
+| Pub&nbsp;(retained,&nbsp;LWT) | <code>nuki&#8209;sesami</code> | `sesami/<DEVID>/online` | Controller liveness (`1` online, `0` offline via LWT/shutdown) |
 | Pub&nbsp;(retained) | <code>nuki&#8209;sesami</code> | `sesami/<DEVID>/state` | `0=closed`, `1=opened`, `2=openhold` |
 | Pub&nbsp;(retained) | <code>nuki&#8209;sesami</code> | `sesami/<DEVID>/mode` | `0=openclose`, `1=openhold` |
 | Pub&nbsp;(retained) | <code>nuki&#8209;sesami</code> | `sesami/<DEVID>/relay/{opendoor,openhold,openclose}` | `0` or `1` |
@@ -324,9 +365,9 @@ Directions below are from the perspective of the `nuki-sesami`, `nuki-sesami-blu
 
 `nuki-sesami-bluez` accepts newline-delimited JSON-RPC 2.0 frames over RFCOMM (default channel `4`):
 
-- **Status notification** (server → client, pushed on state change and every 3 seconds):
+- **Status notification** (server → client, pushed on state change and every 3 seconds; telemetry fields are additive when available):
   ```json
-  {"jsonrpc": "2.0", "method": "status", "params": {"nuki": {"lock": 1, "doorsensor": 2}, "door": {"state": 0, "mode": 0}, "relay": {"openclose": true, "openhold": false, "opendoor": false}, "version": "3.0.2"}}
+  {"jsonrpc": "2.0", "method": "status", "params": {"nuki": {"lock": 1, "doorsensor": 2, "connected": true, "battery": 85, "battery_critical": false, "battery_charging": false}, "door": {"state": 0, "mode": 0}, "relay": {"openclose": true, "openhold": false, "opendoor": false}, "online": true, "version": "3.1.0"}}
   ```
 - **Door request** (client → server):
   ```json
