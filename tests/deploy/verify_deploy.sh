@@ -25,7 +25,7 @@ pip install --no-cache-dir "${WHEEL_PATH}[web]"
 nuki-sesami --version
 nuki-sesami-web --version
 nuki-sesami-admin --version
-python -c 'from nuki_sesami.web.server import _load_index_html; assert "Nuki Sesami" in _load_index_html()'
+python -c 'from nuki_sesami.web.server import _load_static_text; assert "Nuki Sesami" in _load_static_text("index.html")'
 
 # 2. Test Mosquitto dryrun inspection (fresh + shared broker)
 nuki-sesami-admin mosquitto --dryrun
