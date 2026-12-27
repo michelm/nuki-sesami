@@ -9,6 +9,7 @@ import tempfile
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
+from nuki_sesami.config import NUKI_DEVICE_RE
 from nuki_sesami.util import run
 
 if TYPE_CHECKING:
@@ -18,6 +19,7 @@ MOSQUITTO_CONF_FILE = "/etc/mosquitto/mosquitto.conf"
 MOSQUITTO_CONF_DIR = "/etc/mosquitto/conf.d"
 MOSQUITTO_DROPIN_FILE = "/etc/mosquitto/conf.d/nuki-sesami.conf"
 MOSQUITTO_DEFAULT_PASSWORDS = "/etc/mosquitto/passwords"
+MOSQUITTO_DEFAULT_ACL = "/etc/mosquitto/nuki-sesami.acl"
 MOSQUITTO_SERVICE = "mosquitto.service"
 MOSQUITTO_MIN_LISTENER_PARTS = 2
 
@@ -163,6 +165,52 @@ def _run_interactive(cmd: list[str], logger: Logger, *, dryrun: bool) -> None:
     subprocess.run(cmd, check=True)
 
 
+def render_mosquitto_acl(device: str, sesami_user: str = "sesami") -> str:
+    """Renders least-privilege per-user Mosquitto topic ACL rules for a Nuki device."""
+    if not NUKI_DEVICE_RE.fullmatch(device):
+        err_msg = f"Invalid Nuki device ID (expected hexadecimal string): {device!r}"
+        raise ValueError(err_msg)
+    if not sesami_user or any(ch.isspace() for ch in sesami_user):
+        err_msg = f"Invalid Mosquitto username: {sesami_user!r}"
+        raise ValueError(err_msg)
+
+    lines = [
+        "# Managed by nuki-sesami-admin mosquitto",
+        "user nuki",
+        f"topic readwrite nuki/{device}/#",
+        "",
+        f"user {sesami_user}",
+        f"topic read nuki/{device}/#",
+        f"topic write nuki/{device}/lockAction",
+        f"topic readwrite sesami/{device}/#",
+        "",
+        "user android",
+        f"topic read nuki/{device}/#",
+        f"topic read sesami/{device}/#",
+        f"topic write sesami/{device}/request/state",
+    ]
+    return "\n".join(lines) + "\n"
+
+
+def _install_acl_file(
+    acl_file: str,
+    content: str,
+    sudo: list[str],
+    logger: Logger,
+    dryrun: bool,
+) -> None:
+    if dryrun:
+        logger.info("[dryrun] write '%s' (mode 0640)\n%s", acl_file, content.rstrip())
+        return
+    with tempfile.NamedTemporaryFile(mode="w", prefix="nuki-sesami-mosquitto.", suffix=".acl") as f:
+        f.write(content)
+        f.flush()
+        run([*sudo, "install", "-v", "-D", "-m", "0640", f.name, acl_file], logger, check=True, dryrun=False)
+    run([*sudo, "chown", "root:mosquitto", acl_file], logger, check=True, dryrun=False)
+    logger.info("wrote '%s' (mode 0640)", acl_file)
+    logger.debug("content of '%s':\n%s", acl_file, content.rstrip())
+
+
 def _install_dropin(
     dropin_file: str,
     port: int,
@@ -171,6 +219,7 @@ def _install_dropin(
     logger: Logger,
     dryrun: bool,
     *,
+    acl_file: str | None = None,
     tls_port: int | None = None,
     cafile: str | None = None,
     certfile: str | None = None,
@@ -182,6 +231,8 @@ def _install_dropin(
         "allow_anonymous false",
         f"password_file {passwords_file}",
     ]
+    if acl_file:
+        lines.append(f"acl_file {acl_file}")
     if tls_port is not None:
         if not (cafile and certfile and keyfile):
             err_msg = "tls_port requires cafile, certfile, and keyfile"
@@ -216,6 +267,9 @@ def mosquitto_setup(
     conf_file: str = MOSQUITTO_CONF_FILE,
     conf_dir: str = MOSQUITTO_CONF_DIR,
     dropin_file: str = MOSQUITTO_DROPIN_FILE,
+    acl: bool = False,
+    device: str | None = None,
+    acl_file: str = MOSQUITTO_DEFAULT_ACL,
     tls_port: int | None = None,
     cafile: str | None = None,
     certfile: str | None = None,
@@ -254,6 +308,25 @@ def mosquitto_setup(
             acl_list,
             sesami_user,
         )
+
+    acl_changed = False
+    active_acl_file: str | None = None
+    if acl:
+        if not device:
+            err_msg = "mosquitto ACL generation requires a Nuki device ID (--device or NUKI_SESAMI_DEVICE)"
+            raise ValueError(err_msg)
+        acl_content = render_mosquitto_acl(device, sesami_user=sesami_user)
+        external_acls = [path for path, _ in info.acl_files if path != acl_file]
+        if external_acls:
+            logger.warning(
+                "skipping managed ACL file '%s' because existing external acl_file is configured (%s)",
+                acl_file,
+                ", ".join(external_acls),
+            )
+        else:
+            _install_acl_file(acl_file, acl_content, sudo, logger, dryrun)
+            acl_changed = True
+            active_acl_file = acl_file
 
     existing_password_files = info.unique_password_files
     passwords_file = existing_password_files[0] if existing_password_files else MOSQUITTO_DEFAULT_PASSWORDS
@@ -304,6 +377,11 @@ def mosquitto_setup(
             )
         else:
             logger.info("existing mosquitto configuration detected; leaving listener/config files unchanged")
+        if active_acl_file and not any(path == active_acl_file for path, _ in info.acl_files):
+            logger.warning(
+                "add 'acl_file %s' to your existing mosquitto config to activate topic ACLs",
+                active_acl_file,
+            )
     else:
         _install_dropin(
             dropin_file,
@@ -312,6 +390,7 @@ def mosquitto_setup(
             sudo,
             logger,
             dryrun,
+            acl_file=active_acl_file,
             tls_port=tls_port,
             cafile=cafile,
             certfile=certfile,
@@ -327,7 +406,7 @@ def mosquitto_setup(
             run([*sudo, "rm", "-f", dropin_file], logger, check=False, dryrun=dryrun)
             run([*sudo, "systemctl", "restart", MOSQUITTO_SERVICE], logger, check=False, dryrun=dryrun)
             raise
-    elif passwords_changed:
+    elif passwords_changed or acl_changed:
         if _service_is_active(MOSQUITTO_SERVICE):
             run([*sudo, "systemctl", "reload", MOSQUITTO_SERVICE], logger, check=True, dryrun=dryrun)
         else:

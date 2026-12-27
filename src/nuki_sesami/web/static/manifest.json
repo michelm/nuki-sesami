@@ -1,0 +1,18 @@
+{
+  "name": "Nuki Sesami",
+  "short_name": "Sesami",
+  "description": "Electric door controller for Nuki Smart Lock",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#0f172a",
+  "theme_color": "#0f172a",
+  "icons": [
+    {
+      "src": "/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

@@ -212,6 +212,8 @@ def test_systemd_service_create_creates_and_installs():
         systemd_service_create(logger, "/etc/nuki-sesami", "nuki-sesami", dryrun=False)
 
     assert 'ExecStart="/usr/local/bin/nuki-sesami" -c "/etc/nuki-sesami"' in captured["content"]
+    assert "Type=notify\n" in captured["content"]
+    assert "WatchdogSec=30s\n" in captured["content"]
     assert "User=pi\n" in captured["content"]
     assert "Group=pi\n" in captured["content"]
     assert "SupplementaryGroups=gpio\n" in captured["content"]
@@ -776,11 +778,22 @@ def test_build_parser_env_action():
     no_systemd_args = parser.parse_args(["setup", "--no-systemd"])
     assert no_systemd_args.no_systemd is True
 
-    mosq_args = parser.parse_args(["mosquitto", "-p", "1884", "-U", "custom", "--dryrun"])
+    mosq_args = parser.parse_args(
+        ["mosquitto", "-p", "1884", "-U", "custom", "--mosquitto-acl", "-d", "3807B7EC", "--dryrun"]
+    )
     assert mosq_args.action == "mosquitto"
     assert mosq_args.port == 1884
     assert mosq_args.username == "custom"
+    assert mosq_args.mosquitto_acl is True
+    assert mosq_args.device == "3807B7EC"
     assert mosq_args.dryrun is True
+
+    doctor_args = parser.parse_args(["doctor", "-c", "/tmp/cfg"])
+    assert doctor_args.action == "doctor"
+    assert doctor_args.cpath == "/tmp/cfg"
+
+    setup_max = parser.parse_args(["setup", "--openhold-max-time", "900"])
+    assert setup_max.openhold_max_time == 900
 
 
 def test_build_parser_version_without_action(capsys):

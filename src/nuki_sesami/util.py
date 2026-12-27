@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import os
+import socket
 import ssl
 import subprocess
 import sys
@@ -138,6 +139,54 @@ def build_mqtt_tls_context(config: SesamiConfig) -> ssl.SSLContext | None:
     if not config.mqtt_tls:
         return None
     return ssl.create_default_context(cafile=config.mqtt_ca_certs)
+
+
+def sd_notify(state: str) -> bool:
+    """Sends a systemd sd_notify status message over NOTIFY_SOCKET, if configured."""
+    addr = os.environ.get("NOTIFY_SOCKET")
+    if not addr:
+        return False
+    if addr.startswith("@"):
+        addr = "\0" + addr[1:]
+    try:
+        with socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM) as sock:
+            sock.connect(addr)
+            sock.sendall(state.encode("utf-8"))
+    except OSError:
+        return False
+    return True
+
+
+def sd_watchdog_interval() -> float | None:
+    """Returns the recommended systemd watchdog heartbeat interval in seconds, or None."""
+    raw_usec = os.environ.get("WATCHDOG_USEC")
+    if not raw_usec:
+        return None
+    raw_pid = os.environ.get("WATCHDOG_PID")
+    if raw_pid:
+        try:
+            if int(raw_pid) != os.getpid():
+                return None
+        except ValueError:
+            return None
+    try:
+        usec = int(raw_usec)
+    except ValueError:
+        return None
+    if usec <= 0:
+        return None
+    return (usec / 1_000_000.0) / 2.0
+
+
+async def sd_watchdog_loop(logger: Logger) -> None:
+    """Periodically sends WATCHDOG=1 notifications when systemd watchdog is enabled."""
+    interval = sd_watchdog_interval()
+    if interval is None:
+        return
+    logger.debug("[systemd] watchdog heartbeat enabled (interval=%.1fs)", interval)
+    while True:
+        await asyncio.sleep(interval)
+        sd_notify("WATCHDOG=1")
 
 
 async def mqtt_retry_loop(logger: Logger, interval: int = 5):

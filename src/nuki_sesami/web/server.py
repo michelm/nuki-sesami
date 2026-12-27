@@ -3,6 +3,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 import contextlib
+import datetime
 import importlib.metadata
 import importlib.resources
 import json
@@ -10,6 +11,7 @@ import logging
 import os
 import sys
 import time
+from collections import deque
 from typing import TYPE_CHECKING
 
 import aiomqtt
@@ -26,16 +28,19 @@ from nuki_sesami.util import (
     mqtt_retry_loop,
     parse_mqtt_battery,
     parse_mqtt_bool,
+    sd_notify,
+    sd_watchdog_loop,
 )
 from nuki_sesami.web.auth import WebAuthConfig, load_web_auth, parse_basic_auth_header
 
 if TYPE_CHECKING:
-    from collections.abc import Awaitable, Callable
+    from collections.abc import AsyncIterator, Awaitable, Callable
     from logging import Logger
 
 MAX_SSE_CLIENTS = 20
 SSE_QUEUE_SIZE = 16
 SSE_KEEPALIVE_INTERVAL = 15.0
+MAX_HISTORY_EVENTS = 50
 DOOR_COMMAND_COOLDOWN = 2.0
 AUTH_MAX_FAILURES = 5
 AUTH_FAILURE_WINDOW = 60.0
@@ -123,8 +128,23 @@ class SesamiWebAgent:
         self._relay_opendoor = False
         self._mqtt: aiomqtt.Client | None = None
         self._subscribers: set[asyncio.Queue[str]] = set()
+        self._history: deque[dict[str, object]] = deque(maxlen=MAX_HISTORY_EVENTS)
         self._command_cooldown = command_cooldown
         self._last_command_at: float | None = None
+
+    def _record_event(self, category: str, event: str, detail: str) -> None:
+        self._history.append(
+            {
+                "timestamp": datetime.datetime.now(tz=datetime.UTC).isoformat(timespec="seconds"),
+                "category": category,
+                "event": event,
+                "detail": detail,
+            }
+        )
+
+    def get_history(self) -> list[dict[str, object]]:
+        """Returns recent state transitions and commands, newest first."""
+        return list(reversed(self._history))
 
     @property
     def logger(self) -> Logger:
@@ -153,6 +173,8 @@ class SesamiWebAgent:
 
     @nuki_lock.setter
     def nuki_lock(self, state: NukiLockState) -> None:
+        if state != self._nuki_lock:
+            self._record_event("lock", state.name, f"{self._nuki_lock.name} -> {state.name}")
         self._nuki_lock = state
         self.broadcast_status()
 
@@ -162,6 +184,8 @@ class SesamiWebAgent:
 
     @nuki_doorsensor.setter
     def nuki_doorsensor(self, state: NukiDoorsensorState) -> None:
+        if state != self._nuki_doorsensor:
+            self._record_event("sensor", state.name, f"{self._nuki_doorsensor.name} -> {state.name}")
         self._nuki_doorsensor = state
         self.broadcast_status()
 
@@ -171,6 +195,9 @@ class SesamiWebAgent:
 
     @controller_online.setter
     def controller_online(self, value: bool | None) -> None:
+        if value is not None and value != self._controller_online:
+            status_label = "online" if value else "offline"
+            self._record_event("controller", status_label, f"controller {status_label}")
         self._controller_online = value
         self.broadcast_status()
 
@@ -180,6 +207,9 @@ class SesamiWebAgent:
 
     @nuki_connected.setter
     def nuki_connected(self, value: bool | None) -> None:
+        if value is not None and value != self._nuki_connected:
+            status_label = "online" if value else "offline"
+            self._record_event("lock_link", status_label, f"lock {status_label}")
         self._nuki_connected = value
         self.broadcast_status()
 
@@ -216,6 +246,8 @@ class SesamiWebAgent:
 
     @door_state.setter
     def door_state(self, state: DoorState) -> None:
+        if state != self._door_state:
+            self._record_event("door", state.name, f"{self._door_state.name} -> {state.name}")
         self._door_state = state
         self.broadcast_status()
 
@@ -354,6 +386,7 @@ class SesamiWebAgent:
             topic,
         )
         await self._mqtt.publish(topic, request_state.value)
+        self._record_event("command", request_state.name, f"web ({client_ip})")
 
 
 APP_AGENT_KEY: web.AppKey[SesamiWebAgent] = web.AppKey("agent", SesamiWebAgent)
@@ -361,6 +394,8 @@ APP_AUTH_KEY: web.AppKey[WebAuthConfig] = web.AppKey("auth", WebAuthConfig)
 APP_AUTH_LIMITER_KEY: web.AppKey[AuthRateLimiter] = web.AppKey("auth_limiter", AuthRateLimiter)
 APP_KEEPALIVE_KEY: web.AppKey[float] = web.AppKey("keepalive_interval", float)
 APP_HTML_KEY: web.AppKey[str] = web.AppKey("index_html", str)
+APP_MANIFEST_KEY: web.AppKey[str] = web.AppKey("manifest_json", str)
+APP_ICON_KEY: web.AppKey[str] = web.AppKey("icon_svg", str)
 APP_MQTT_TASK_KEY: web.AppKey[asyncio.Task[None]] = web.AppKey("mqtt_task", asyncio.Task)
 
 
@@ -478,8 +513,8 @@ async def mqtt_worker(agent: SesamiWebAgent, config: SesamiConfig) -> None:
             agent.logger.error("[mqtt] connection failed (attempt %i)", attempt)
 
 
-def _load_index_html() -> str:
-    return (importlib.resources.files("nuki_sesami.web") / "static" / "index.html").read_text(encoding="utf-8")
+def _load_static_text(filename: str) -> str:
+    return (importlib.resources.files("nuki_sesami.web") / "static" / filename).read_text(encoding="utf-8")
 
 
 @web.middleware
@@ -525,9 +560,22 @@ async def _handle_index(request: web.Request) -> web.Response:
     return web.Response(text=request.app[APP_HTML_KEY], content_type="text/html", charset="utf-8")
 
 
+async def _handle_manifest(request: web.Request) -> web.Response:
+    return web.Response(text=request.app[APP_MANIFEST_KEY], content_type="application/manifest+json", charset="utf-8")
+
+
+async def _handle_icon(request: web.Request) -> web.Response:
+    return web.Response(text=request.app[APP_ICON_KEY], content_type="image/svg+xml", charset="utf-8")
+
+
 async def _handle_status(request: web.Request) -> web.Response:
     agent = request.app[APP_AGENT_KEY]
     return web.json_response(agent.get_status())
+
+
+async def _handle_history(request: web.Request) -> web.Response:
+    agent = request.app[APP_AGENT_KEY]
+    return web.json_response({"events": agent.get_history()})
 
 
 async def _handle_events(request: web.Request) -> web.StreamResponse:
@@ -620,12 +668,30 @@ def create_app(
             window_seconds=auth_failure_window,
         )
     app[APP_KEEPALIVE_KEY] = keepalive_interval
-    app[APP_HTML_KEY] = _load_index_html()
+    app[APP_HTML_KEY] = _load_static_text("index.html")
+    app[APP_MANIFEST_KEY] = _load_static_text("manifest.json")
+    app[APP_ICON_KEY] = _load_static_text("icon.svg")
 
     app.router.add_get("/", _handle_index)
+    app.router.add_get("/manifest.json", _handle_manifest)
+    app.router.add_get("/icon.svg", _handle_icon)
     app.router.add_get("/api/status", _handle_status)
+    app.router.add_get("/api/history", _handle_history)
     app.router.add_get("/api/events", _handle_events)
     app.router.add_post("/api/door", _handle_door)
+
+    async def _systemd_ctx(_running_app: web.Application) -> AsyncIterator[None]:
+        watchdog_task = asyncio.create_task(sd_watchdog_loop(agent.logger))
+        sd_notify("READY=1")
+        try:
+            yield
+        finally:
+            sd_notify("STOPPING=1")
+            watchdog_task.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await watchdog_task
+
+    app.cleanup_ctx.append(_systemd_ctx)
 
     if start_mqtt:
         if config is None:

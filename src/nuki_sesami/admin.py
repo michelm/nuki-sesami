@@ -15,6 +15,7 @@ import tempfile
 from logging import Logger
 
 from nuki_sesami.config import SesamiConfig
+from nuki_sesami.doctor import run_doctor
 from nuki_sesami.error import SesamiArgError, SesamiEnvError
 from nuki_sesami.mosquitto import mosquitto_setup
 from nuki_sesami.state import PushbuttonLogic
@@ -60,6 +61,7 @@ NUKI_SESAMI_BLUE_MACADDR='{blue_macaddr}'
 # NUKI_SESAMI_DOOR_OPEN_TIME=40
 # NUKI_SESAMI_DOOR_CLOSE_TIME=10
 # NUKI_SESAMI_LOCK_UNLATCH_TIME=4
+# NUKI_SESAMI_OPENHOLD_MAX_TIME=0
 
 # --- Optional Web UI (nuki-sesami-web) ---
 # NUKI_SESAMI_WEB=1
@@ -81,7 +83,8 @@ Wants={wants}
 StartLimitIntervalSec=0
 
 [Service]
-Type=simple
+Type=notify
+WatchdogSec=30s
 User={user}
 Group={group}
 {extra_service_lines}Restart=always
@@ -374,6 +377,9 @@ def config_file_create(logger: Logger, cpath: str, args: argparse.Namespace, *, 
         "door-close-time": args.door_close_time,
         "lock-unlatch-time": args.lock_unlatch_time,
     }
+    openhold_max_time = getattr(args, "openhold_max_time", 0)
+    if openhold_max_time:
+        config["openhold-max-time"] = openhold_max_time
     if getattr(args, "web", False):
         config["web"] = {
             "host": getattr(args, "web_host", "127.0.0.1"),
@@ -714,8 +720,8 @@ def build_parser(version: str, *, use_env: bool = True) -> argparse.ArgumentPars
     if use_env:
         parser.add_argument(
             "action",
-            help="Setup, inspect status of, remove services, create an env template, or configure Mosquitto",
-            choices=["setup", "remove", "status", "env", "mosquitto"],
+            help="Setup, inspect status, diagnose, remove services, create an env template, or configure Mosquitto",
+            choices=["setup", "remove", "status", "env", "mosquitto", "doctor"],
         )
     else:
         parser.add_argument("action", nargs="?", default=None)
@@ -808,6 +814,12 @@ def build_parser(version: str, *, use_env: bool = True) -> argparse.ArgumentPars
         help="optional PEM CA certificate path for MQTT TLS verification (env: NUKI_SESAMI_MQTT_CA_CERTS)",
         default=env_str("NUKI_SESAMI_MQTT_CA_CERTS"),
         type=str,
+    )
+    parser.add_argument(
+        "--mosquitto-acl",
+        help="generate least-privilege per-user Mosquitto topic ACLs for 'mosquitto' action (requires --device)",
+        action=argparse.BooleanOptionalAction,
+        default=False,
     )
     parser.add_argument(
         "--mosquitto-tls-port",
@@ -906,6 +918,15 @@ def build_parser(version: str, *, use_env: bool = True) -> argparse.ArgumentPars
         type=int,
     )
     parser.add_argument(
+        "--openhold-max-time",
+        help=(
+            "optional safety auto-close timeout in seconds for openhold mode; 0 disables "
+            "(env: NUKI_SESAMI_OPENHOLD_MAX_TIME)"
+        ),
+        default=env_int("NUKI_SESAMI_OPENHOLD_MAX_TIME", 0),
+        type=int,
+    )
+    parser.add_argument(
         "--web",
         help="install and enable the optional nuki-sesami-web service (env: NUKI_SESAMI_WEB)",
         action=argparse.BooleanOptionalAction,
@@ -978,6 +999,7 @@ def _log_action_args(logger: Logger, version: str, cpath: str, args: argparse.Na
         logger.debug("door-open-time    : %i", args.door_open_time)
         logger.debug("door-close-time   : %i", args.door_close_time)
         logger.debug("lock-unlatch-time : %i", args.lock_unlatch_time)
+        logger.debug("openhold-max-time : %i", args.openhold_max_time)
         logger.debug("web.enabled       : %s", args.web)
         if args.web:
             logger.debug("web.host          : %s", args.web_host)
@@ -1029,12 +1051,18 @@ def main() -> None:
             services_status(logger, args.dryrun, include_web=args.web)
         elif args.action == "env":
             env_file_create(logger, args.env_file, force=args.force, dryrun=args.dryrun)
+        elif args.action == "doctor":
+            results = run_doctor(cpath, logger)
+            if any(result.status == "fail" for result in results):
+                sys.exit(1)
         elif args.action == "mosquitto":
             mosquitto_setup(
                 logger,
                 port=args.port,
                 sesami_user=args.username or "sesami",
                 dryrun=args.dryrun,
+                acl=args.mosquitto_acl,
+                device=args.device,
                 tls_port=args.mosquitto_tls_port,
                 cafile=args.mqtt_ca_certs,
                 certfile=args.mosquitto_certfile,

@@ -5,6 +5,9 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#0f172a">
   <meta name="apple-mobile-web-app-capable" content="yes">
+  <link rel="manifest" href="/manifest.json" crossorigin="use-credentials">
+  <link rel="icon" type="image/svg+xml" href="/icon.svg">
+  <link rel="apple-touch-icon" href="/icon.svg">
   <title>Nuki Sesami</title>
   <style>
     :root {
@@ -207,6 +210,69 @@
     }
     .relay-pill.active .dot { background: var(--ok); }
 
+    .history-card summary {
+      cursor: pointer;
+      list-style: none;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 0.8rem;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      color: var(--muted);
+      user-select: none;
+    }
+    .history-card summary::-webkit-details-marker { display: none; }
+    .history-card summary::after {
+      content: "+";
+      font-size: 1rem;
+      line-height: 1;
+    }
+    .history-card[open] summary::after { content: "−"; }
+    .history-list {
+      list-style: none;
+      margin: 0.85rem 0 0;
+      padding: 0;
+      display: flex;
+      flex-direction: column;
+      gap: 0.45rem;
+      max-height: 240px;
+      overflow-y: auto;
+    }
+    .history-item {
+      display: flex;
+      align-items: baseline;
+      justify-content: space-between;
+      gap: 0.5rem;
+      padding: 0.45rem 0.65rem;
+      border-radius: 0.6rem;
+      background: var(--pill-bg);
+      border: 1px solid var(--border);
+      font-size: 0.8rem;
+    }
+    .history-detail {
+      color: var(--text);
+      font-weight: 500;
+    }
+    .history-cat {
+      color: var(--muted);
+      font-size: 0.72rem;
+      text-transform: uppercase;
+      margin-right: 0.4rem;
+    }
+    .history-time {
+      color: var(--muted);
+      font-variant-numeric: tabular-nums;
+      white-space: nowrap;
+      font-size: 0.74rem;
+    }
+    .history-empty {
+      color: var(--muted);
+      font-size: 0.82rem;
+      padding: 0.4rem 0;
+    }
+
     footer {
       text-align: center;
       font-size: 0.78rem;
@@ -269,6 +335,13 @@
       </div>
     </section>
 
+    <details id="history-card" class="card history-card" aria-label="Recent activity">
+      <summary>Recent Activity</summary>
+      <ul id="history-list" class="history-list">
+        <li class="history-empty">No recent events yet.</li>
+      </ul>
+    </details>
+
     <footer>
       nuki-sesami <span id="version">-</span>
     </footer>
@@ -300,6 +373,8 @@
         relayOpenclose: document.getElementById("relay-openclose"),
         relayOpenhold: document.getElementById("relay-openhold"),
         relayOpendoor: document.getElementById("relay-opendoor"),
+        historyCard: document.getElementById("history-card"),
+        historyList: document.getElementById("history-list"),
         version: document.getElementById("version"),
       };
 
@@ -323,6 +398,57 @@
         if (!name) return "Unknown";
         return String(name).replace(/_/g, " ");
       }
+
+      function formatTime(iso) {
+        if (!iso) return "";
+        const d = new Date(iso);
+        if (Number.isNaN(d.getTime())) return String(iso);
+        return d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" });
+      }
+
+      async function refreshHistory() {
+        try {
+          const resp = await fetch("/api/history", { cache: "no-store" });
+          if (!resp.ok) return;
+          const data = await resp.json();
+          const events = Array.isArray(data.events) ? data.events : [];
+          els.historyList.textContent = "";
+          if (events.length === 0) {
+            const li = document.createElement("li");
+            li.className = "history-empty";
+            li.textContent = "No recent events yet.";
+            els.historyList.appendChild(li);
+            return;
+          }
+          for (const ev of events) {
+            const li = document.createElement("li");
+            li.className = "history-item";
+            const left = document.createElement("span");
+            const cat = document.createElement("span");
+            cat.className = "history-cat";
+            cat.textContent = formatLabel(ev.category);
+            const detail = document.createElement("span");
+            detail.className = "history-detail";
+            detail.textContent = formatLabel(ev.detail || ev.event);
+            left.appendChild(cat);
+            left.appendChild(detail);
+            const ts = document.createElement("span");
+            ts.className = "history-time";
+            ts.textContent = formatTime(ev.timestamp);
+            li.appendChild(left);
+            li.appendChild(ts);
+            els.historyList.appendChild(li);
+          }
+        } catch (_err) {
+          // Ignore transient history fetch failures
+        }
+      }
+
+      els.historyCard.addEventListener("toggle", () => {
+        if (els.historyCard.open) {
+          refreshHistory();
+        }
+      });
 
       function setFeedback(text, kind = "", isConnectionMsg = false) {
         connectionFeedbackActive = isConnectionMsg && Boolean(text);
@@ -512,6 +638,9 @@
           try {
             currentStatus = JSON.parse(ev.data);
             markConnected();
+            if (els.historyCard.open) {
+              refreshHistory();
+            }
           } catch (_err) {
             // Ignore malformed event payloads
           }

@@ -10,6 +10,7 @@ from nuki_sesami.mosquitto import (
     _user_exists_in_passwords,
     inspect_mosquitto_config,
     mosquitto_setup,
+    render_mosquitto_acl,
 )
 
 
@@ -486,4 +487,78 @@ def test_mosquitto_setup_rejects_tls_port_without_certs(tmp_path):
             conf_dir=str(conf_dir),
             dropin_file=str(dropin),
             tls_port=8883,
+        )
+
+
+def test_render_mosquitto_acl_least_privilege_and_validation():
+    acl = render_mosquitto_acl("3807B7EC", sesami_user="sesami")
+    assert "user nuki\ntopic readwrite nuki/3807B7EC/#" in acl
+    assert "user sesami\ntopic read nuki/3807B7EC/#\ntopic write nuki/3807B7EC/lockAction" in acl
+    assert "topic readwrite sesami/3807B7EC/#" in acl
+    assert (
+        "user android\ntopic read nuki/3807B7EC/#\ntopic read sesami/3807B7EC/#\ntopic write sesami/3807B7EC/request/state"
+        in acl
+    )
+
+    with pytest.raises(ValueError, match="Invalid Nuki device ID"):
+        render_mosquitto_acl("not-hex!")
+
+    with pytest.raises(ValueError, match="Invalid Mosquitto username"):
+        render_mosquitto_acl("3807B7EC", sesami_user="bad user")
+
+
+def test_mosquitto_setup_writes_acl_file_and_references_in_dropin(tmp_path):
+    conf_file = tmp_path / "mosquitto.conf"
+    conf_dir = tmp_path / "conf.d"
+    conf_dir.mkdir()
+    conf_file.write_text("include_dir /etc/mosquitto/conf.d\n")
+    dropin = conf_dir / "nuki-sesami.conf"
+    acl_path = str(tmp_path / "nuki-sesami.acl")
+
+    logger = MagicMock(spec=logging.Logger)
+    with (
+        patch("os.geteuid", return_value=0),
+        patch("nuki_sesami.mosquitto._mosquitto_binaries_present", return_value=True),
+        patch("nuki_sesami.mosquitto._file_is_nonempty", return_value=True),
+        patch("nuki_sesami.mosquitto._user_exists_in_passwords", return_value=True),
+        patch("nuki_sesami.mosquitto.run"),
+    ):
+        mosquitto_setup(
+            logger,
+            dryrun=True,
+            conf_file=str(conf_file),
+            conf_dir=str(conf_dir),
+            dropin_file=str(dropin),
+            acl=True,
+            device="3807B7EC",
+            acl_file=acl_path,
+        )
+
+    logged = "\n".join(call.args[0] % call.args[1:] for call in logger.info.call_args_list)
+    assert f"[dryrun] write '{acl_path}' (mode 0640)" in logged
+    assert "topic write sesami/3807B7EC/request/state" in logged
+    assert f"acl_file {acl_path}" in logged
+
+
+def test_mosquitto_setup_acl_requires_device(tmp_path):
+    conf_file = tmp_path / "mosquitto.conf"
+    conf_dir = tmp_path / "conf.d"
+    conf_dir.mkdir()
+    conf_file.write_text("include_dir /etc/mosquitto/conf.d\n")
+
+    logger = MagicMock(spec=logging.Logger)
+    with (
+        patch("os.geteuid", return_value=0),
+        patch("nuki_sesami.mosquitto._mosquitto_binaries_present", return_value=True),
+        patch("nuki_sesami.mosquitto.run"),
+        pytest.raises(ValueError, match="Nuki device ID"),
+    ):
+        mosquitto_setup(
+            logger,
+            dryrun=True,
+            conf_file=str(conf_file),
+            conf_dir=str(conf_dir),
+            dropin_file=str(conf_dir / "nuki-sesami.conf"),
+            acl=True,
+            device=None,
         )
