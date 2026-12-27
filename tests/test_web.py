@@ -636,5 +636,52 @@ def test_pwa_manifest_and_icon_endpoints():
             assert 'href="/manifest.json"' in html
             assert 'href="/icon.svg"' in html
             assert 'id="history-card"' in html
+            assert 'id="pair-card"' in html
+
+    asyncio.run(run_test())
+
+
+def test_provisioning_endpoints_serve_deep_link_and_svg_qr(tmp_path):
+    record = create_web_auth_record("sesami", "doorpass")
+    (tmp_path / "web-auth.json").write_text(json.dumps(record))
+    auth = load_web_auth(str(tmp_path))
+
+    async def run_test():
+        agent = SesamiWebAgent(MagicMock(), "3807B7EC", "3.1.0")
+        cfg = _make_config()
+        app = create_app(agent, config=cfg, auth=auth, start_mqtt=False)
+        headers = _basic_auth_header("sesami", "doorpass")
+
+        async with TestClient(TestServer(app)) as client:
+            # Protected by Basic Auth
+            assert (await client.get("/api/provisioning")).status == 401
+            assert (await client.get("/api/provisioning/qr.svg")).status == 401
+
+            resp = await client.get("/api/provisioning", headers=headers)
+            assert resp.status == 200
+            data = await resp.json()
+            assert data["uri"].startswith("nuki-sesami://configure?")
+            assert "device=3807B7EC" in data["uri"]
+            assert "secret" not in data["uri"]
+            assert data["qr_svg_url"] == "/api/provisioning/qr.svg"
+
+            qr_resp = await client.get("/api/provisioning/qr.svg", headers=headers)
+            assert qr_resp.status == 200
+            assert "image/svg+xml" in qr_resp.headers["Content-Type"]
+            svg = await qr_resp.text()
+            assert svg.startswith("<svg")
+            assert "</svg>" in svg
+
+    asyncio.run(run_test())
+
+
+def test_provisioning_endpoints_return_404_when_config_absent():
+    async def run_test():
+        agent = SesamiWebAgent(MagicMock(), "3807B7EC", "3.1.0")
+        app = create_app(agent, config=None, start_mqtt=False)
+
+        async with TestClient(TestServer(app)) as client:
+            assert (await client.get("/api/provisioning")).status == 404
+            assert (await client.get("/api/provisioning/qr.svg")).status == 404
 
     asyncio.run(run_test())
