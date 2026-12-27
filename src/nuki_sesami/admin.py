@@ -14,10 +14,11 @@ import sys
 import tempfile
 from logging import Logger
 
-from nuki_sesami.config import SesamiConfig
+from nuki_sesami.config import SesamiConfig, get_config
 from nuki_sesami.doctor import run_doctor
 from nuki_sesami.error import SesamiArgError, SesamiEnvError
 from nuki_sesami.mosquitto import mosquitto_setup
+from nuki_sesami.provisioning import format_provisioning_output
 from nuki_sesami.state import PushbuttonLogic
 from nuki_sesami.util import get_config_path, get_logger, run
 from nuki_sesami.web.auth import WEB_AUTH_FILENAME, create_web_auth_record
@@ -720,8 +721,11 @@ def build_parser(version: str, *, use_env: bool = True) -> argparse.ArgumentPars
     if use_env:
         parser.add_argument(
             "action",
-            help="Setup, inspect status, diagnose, remove services, create an env template, or configure Mosquitto",
-            choices=["setup", "remove", "status", "env", "mosquitto", "doctor"],
+            help=(
+                "Setup, inspect status, diagnose, export client config, remove services, "
+                "create an env template, or configure Mosquitto"
+            ),
+            choices=["setup", "remove", "status", "env", "mosquitto", "doctor", "export-config"],
         )
     else:
         parser.add_argument("action", nargs="?", default=None)
@@ -951,6 +955,31 @@ def build_parser(version: str, *, use_env: bool = True) -> argparse.ArgumentPars
         type=str,
     )
     parser.add_argument(
+        "--export-format",
+        help="output format for 'export-config' action",
+        choices=["all", "uri", "json", "qr"],
+        default="all",
+        type=str,
+    )
+    parser.add_argument(
+        "--export-host",
+        help="override MQTT broker hostname/IP in 'export-config' output (useful when config.json uses localhost)",
+        default=None,
+        type=str,
+    )
+    parser.add_argument(
+        "--export-user",
+        help="MQTT client username to include in 'export-config' output",
+        default="android",
+        type=str,
+    )
+    parser.add_argument(
+        "--export-bt-name",
+        help="Bluetooth adapter display name to include in 'export-config' output",
+        default=None,
+        type=str,
+    )
+    parser.add_argument(
         "-R",
         "--dryrun",
         help="preview changes without writing files or running commands",
@@ -1055,6 +1084,16 @@ def main() -> None:
             results = run_doctor(cpath, logger)
             if any(result.status == "fail" for result in results):
                 sys.exit(1)
+        elif args.action == "export-config":
+            cfg = get_config(cpath)
+            rendered = format_provisioning_output(
+                cfg,
+                output_format=args.export_format,
+                mqtt_host=args.export_host,
+                mqtt_username=args.export_user,
+                bluetooth_name=args.export_bt_name,
+            )
+            sys.stdout.write(rendered + "\n")
         elif args.action == "mosquitto":
             mosquitto_setup(
                 logger,

@@ -19,6 +19,7 @@ from aiohttp import web
 
 from nuki_sesami.config import SesamiConfig, get_config
 from nuki_sesami.lock import NukiDoorsensorState, NukiLockState
+from nuki_sesami.provisioning import build_provisioning_payload, build_provisioning_uri, render_qr_svg
 from nuki_sesami.state import DoorMode, DoorRequestState, DoorState
 from nuki_sesami.util import (
     build_mqtt_tls_context,
@@ -390,6 +391,7 @@ class SesamiWebAgent:
 
 
 APP_AGENT_KEY: web.AppKey[SesamiWebAgent] = web.AppKey("agent", SesamiWebAgent)
+APP_CONFIG_KEY: web.AppKey[SesamiConfig] = web.AppKey("config", SesamiConfig)
 APP_AUTH_KEY: web.AppKey[WebAuthConfig] = web.AppKey("auth", WebAuthConfig)
 APP_AUTH_LIMITER_KEY: web.AppKey[AuthRateLimiter] = web.AppKey("auth_limiter", AuthRateLimiter)
 APP_KEEPALIVE_KEY: web.AppKey[float] = web.AppKey("keepalive_interval", float)
@@ -578,6 +580,44 @@ async def _handle_history(request: web.Request) -> web.Response:
     return web.json_response({"events": agent.get_history()})
 
 
+def _provisioning_for_request(request: web.Request) -> tuple[dict[str, object], str] | None:
+    config = request.app.get(APP_CONFIG_KEY)
+    if config is None:
+        return None
+    request_host = request.url.host
+    mqtt_host_override: str | None = None
+    if config.mqtt_host in LOOPBACK_HOSTS and request_host and request_host not in LOOPBACK_HOSTS:
+        mqtt_host_override = request_host
+    payload = build_provisioning_payload(config, mqtt_host=mqtt_host_override)
+    uri = build_provisioning_uri(payload)
+    return payload, uri
+
+
+async def _handle_provisioning(request: web.Request) -> web.Response:
+    result = _provisioning_for_request(request)
+    if result is None:
+        return web.json_response({"error": "provisioning not available"}, status=404)
+    payload, uri = result
+    return web.json_response(
+        {"uri": uri, "payload": payload, "qr_svg_url": "/api/provisioning/qr.svg"},
+        headers={"Cache-Control": "no-store"},
+    )
+
+
+async def _handle_provisioning_qr(request: web.Request) -> web.Response:
+    result = _provisioning_for_request(request)
+    if result is None:
+        return web.json_response({"error": "provisioning not available"}, status=404)
+    _, uri = result
+    svg = render_qr_svg(uri)
+    return web.Response(
+        text=svg,
+        content_type="image/svg+xml",
+        charset="utf-8",
+        headers={"Cache-Control": "no-store"},
+    )
+
+
 async def _handle_events(request: web.Request) -> web.StreamResponse:
     agent = request.app[APP_AGENT_KEY]
     keepalive = request.app[APP_KEEPALIVE_KEY]
@@ -661,6 +701,8 @@ def create_app(
     """Creates and configures the aiohttp web application."""
     app = web.Application(middlewares=[_basic_auth_middleware])
     app[APP_AGENT_KEY] = agent
+    if config is not None:
+        app[APP_CONFIG_KEY] = config
     if auth is not None:
         app[APP_AUTH_KEY] = auth
         app[APP_AUTH_LIMITER_KEY] = AuthRateLimiter(
@@ -677,6 +719,8 @@ def create_app(
     app.router.add_get("/icon.svg", _handle_icon)
     app.router.add_get("/api/status", _handle_status)
     app.router.add_get("/api/history", _handle_history)
+    app.router.add_get("/api/provisioning", _handle_provisioning)
+    app.router.add_get("/api/provisioning/qr.svg", _handle_provisioning_qr)
     app.router.add_get("/api/events", _handle_events)
     app.router.add_post("/api/door", _handle_door)
 

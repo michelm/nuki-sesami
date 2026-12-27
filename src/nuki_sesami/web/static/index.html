@@ -273,6 +273,59 @@
       padding: 0.4rem 0;
     }
 
+    .pair-body {
+      margin-top: 0.9rem;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 0.75rem;
+    }
+    .qr-frame {
+      background: #ffffff;
+      padding: 0.65rem;
+      border-radius: 0.75rem;
+      border: 1px solid var(--border);
+      display: inline-flex;
+    }
+    .qr-frame img {
+      display: block;
+      width: 200px;
+      height: 200px;
+    }
+    .pair-actions {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: center;
+      gap: 0.5rem;
+      width: 100%;
+    }
+    .pair-btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      padding: 0.45rem 0.9rem;
+      border-radius: 999px;
+      font-size: 0.82rem;
+      font-weight: 600;
+      text-decoration: none;
+      cursor: pointer;
+      border: 1px solid var(--border);
+      background: var(--pill-bg);
+      color: var(--text);
+    }
+    .pair-btn.primary {
+      background: var(--primary);
+      border-color: var(--primary);
+      color: #ffffff;
+    }
+    .pair-note {
+      margin: 0;
+      font-size: 0.76rem;
+      color: var(--muted);
+      text-align: center;
+      line-height: 1.4;
+    }
+
     footer {
       text-align: center;
       font-size: 0.78rem;
@@ -342,6 +395,23 @@
       </ul>
     </details>
 
+    <details id="pair-card" class="card history-card" aria-label="Pair Android App">
+      <summary>Pair Android App</summary>
+      <div id="pair-body" class="pair-body">
+        <div class="qr-frame">
+          <img id="pair-qr-img" alt="Android app setup QR code" width="200" height="200">
+        </div>
+        <div class="pair-actions">
+          <a id="pair-deep-link" class="pair-btn primary" href="#">Open in App</a>
+          <button id="pair-copy-btn" class="pair-btn" type="button">Copy deep link</button>
+        </div>
+        <p class="pair-note">
+          Scan in Nuki Sesami App (Settings &rarr; Scan QR) or tap Open in App.
+          MQTT password is omitted for security; enter it in the app after importing.
+        </p>
+      </div>
+    </details>
+
     <footer>
       nuki-sesami <span id="version">-</span>
     </footer>
@@ -375,6 +445,10 @@
         relayOpendoor: document.getElementById("relay-opendoor"),
         historyCard: document.getElementById("history-card"),
         historyList: document.getElementById("history-list"),
+        pairCard: document.getElementById("pair-card"),
+        pairQrImg: document.getElementById("pair-qr-img"),
+        pairDeepLink: document.getElementById("pair-deep-link"),
+        pairCopyBtn: document.getElementById("pair-copy-btn"),
         version: document.getElementById("version"),
       };
 
@@ -447,6 +521,41 @@
       els.historyCard.addEventListener("toggle", () => {
         if (els.historyCard.open) {
           refreshHistory();
+        }
+      });
+
+      let pairingUri = null;
+      async function loadPairing() {
+        if (pairingUri !== null) return;
+        try {
+          const resp = await fetch("/api/provisioning", { cache: "no-store" });
+          if (!resp.ok) {
+            els.pairCard.hidden = true;
+            return;
+          }
+          const data = await resp.json();
+          if (!data || !data.uri) return;
+          pairingUri = data.uri;
+          els.pairDeepLink.href = data.uri;
+          els.pairQrImg.src = data.qr_svg_url || "/api/provisioning/qr.svg";
+        } catch (_err) {
+          // Ignore transient provisioning fetch failures
+        }
+      }
+
+      els.pairCard.addEventListener("toggle", () => {
+        if (els.pairCard.open) {
+          loadPairing();
+        }
+      });
+
+      els.pairCopyBtn.addEventListener("click", async () => {
+        if (!pairingUri) return;
+        try {
+          await navigator.clipboard.writeText(pairingUri);
+          setFeedback("Setup deep link copied", "ok");
+        } catch (_err) {
+          setFeedback("Could not copy deep link", "err");
         }
       });
 
